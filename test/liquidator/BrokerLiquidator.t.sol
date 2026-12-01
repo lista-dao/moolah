@@ -159,6 +159,50 @@ contract BrokerLiquidatorTest is BaseTest {
     brokerLiquidator.batchSetSmartProviders(providers, true);
   }
 
+  // ==================== batchSetV3Providers / redeemV3Shares ====================
+
+  function testBatchSetV3Providers() public {
+    address[] memory providers = new address[](1);
+    providers[0] = makeAddr("v3Provider");
+
+    vm.expectRevert();
+    brokerLiquidator.batchSetV3Providers(providers, true);
+
+    vm.prank(MANAGER_ADDR);
+    brokerLiquidator.batchSetV3Providers(providers, true);
+    assertTrue(brokerLiquidator.v3Providers(providers[0]));
+
+    vm.prank(MANAGER_ADDR);
+    brokerLiquidator.batchSetV3Providers(providers, false);
+    assertFalse(brokerLiquidator.v3Providers(providers[0]));
+
+    providers[0] = address(0);
+    vm.prank(MANAGER_ADDR);
+    vm.expectRevert("zero address");
+    brokerLiquidator.batchSetV3Providers(providers, true);
+  }
+
+  function testRedeemV3SharesRevertsIfNotWhitelisted() public {
+    vm.prank(BOT);
+    vm.expectRevert(BrokerLiquidator.NotWhitelisted.selector);
+    brokerLiquidator.redeemV3Shares(makeAddr("v3Provider"), 1e18, 0, 0);
+  }
+
+  /// @dev A whitelisted V3 share is treated like smart collateral: plain liquidate rejects its market.
+  function testLiquidateRevertsForV3Collateral() public {
+    MockBrokerForLiquidation mockBroker = new MockBrokerForLiquidation(marketParams.id());
+    bytes32 id = _registerMarket(marketParams, address(mockBroker));
+
+    address[] memory providers = new address[](1);
+    providers[0] = marketParams.collateralToken;
+    vm.prank(MANAGER_ADDR);
+    brokerLiquidator.batchSetV3Providers(providers, true);
+
+    vm.prank(BOT);
+    vm.expectRevert(BrokerLiquidator.SmartCollateralMustUseDedicatedFunction.selector);
+    brokerLiquidator.liquidate(id, address(1), 1e18, 0);
+  }
+
   // ==================== _isSmartCollateral (via liquidate) ====================
 
   function testLiquidateRevertsForSmartCollateral() public {

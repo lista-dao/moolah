@@ -937,6 +937,10 @@ contract MarketFactoryTest is Test {
   }
 
   function newLendingBroker(address replayer) private returns (LendingBroker) {
+    return newLendingBroker(replayer, address(oracle));
+  }
+
+  function newLendingBroker(address replayer, address brokerOracle) private returns (LendingBroker) {
     LendingBroker lendingBrokerImpl = new LendingBroker(address(moolah), address(0));
     ERC1967Proxy lendingBrokerProxy = new ERC1967Proxy(
       address(lendingBrokerImpl),
@@ -949,7 +953,7 @@ contract MarketFactoryTest is Test {
         address(rateCalculator),
         100,
         replayer,
-        address(oracle)
+        brokerOracle
       )
     );
 
@@ -1334,6 +1338,156 @@ contract MarketFactoryTest is Test {
     vm.prank(operator);
     vm.expectRevert(MarketFactory.V3ShareMarket.selector);
     marketFactory.createMarket(p, new address[](0), new address[](0), false, false, false);
+  }
+
+  /* ───────────────────── V3 share fixed-term markets ───────────────────── */
+
+  /// @dev A broker pricing with `v3Oracle`, managed by the factory.
+  function _newV3Broker(address loan, address v3Oracle) internal returns (LendingBroker broker) {
+    broker = newLendingBroker(address(newRelayer(loan)), v3Oracle);
+    bytes32 brokerManager = broker.MANAGER();
+    vm.prank(admin);
+    broker.grantRole(brokerManager, address(marketFactory));
+  }
+
+  function _createV3FixedTerm(LendingBroker broker, address loan, address share) internal returns (Id) {
+    MarketFactory.FixedTermMarketParams[] memory batch = asBatch(fixedTermParams(broker, loan, share));
+    vm.prank(operator);
+    return marketFactory.batchCreateFixedTermMarkets(batch)[0];
+  }
+
+  function _expectV3FixedTermRevert(LendingBroker broker, address loan, address share, bytes4 err) internal {
+    MarketFactory.FixedTermMarketParams[] memory batch = asBatch(fixedTermParams(broker, loan, share));
+    vm.prank(operator);
+    vm.expectRevert(err);
+    marketFactory.batchCreateFixedTermMarkets(batch);
+  }
+
+  function testCreateV3FixedTermMarket_wiresShareMarket() public {
+    ERC20Mock lst = new ERC20Mock();
+    ERC20Mock loan = new ERC20Mock();
+    (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(lst));
+    LendingBroker broker = _newV3Broker(address(loan), address(v3Oracle));
+
+    Id id = _createV3FixedTerm(broker, address(loan), address(share));
+
+    assertEq(Id.unwrap(id), Id.unwrap(broker.MARKET_ID()));
+    assertEq(moolah.brokers(id), address(broker));
+    (, , address marketOracle, , ) = moolah.idToMarketParams(id);
+    assertEq(marketOracle, address(broker), "market oracle is the broker");
+    assertEq(moolah.providers(id, address(share)), address(share), "share is its own provider");
+    assertTrue(moolah.flashLoanTokenBlacklist(address(share)), "share flash-loan blacklisted");
+    address[] memory wl = moolah.getLiquidationWhitelist(id);
+    assertEq(wl.length, 1);
+    assertEq(wl[0], address(broker));
+    assertEq(broker.getLiquidationWhitelist()[0], address(brokerLiquidator));
+    assertEq(brokerLiquidator.brokerToMarketId(address(broker)), Id.unwrap(id));
+    assertTrue(brokerLiquidator.v3Providers(address(share)), "share marked on the broker liquidator");
+    assertEq(marketFactory.v3OracleOf(address(share)), address(v3Oracle), "oracle pinned");
+
+    // loan on the whole suite; legs + native on the BrokerLiquidator and the vault
+    assertSuiteWhitelisted(address(loan), true);
+    assertTrue(brokerLiquidator.tokenWhitelist(address(lst)));
+    assertTrue(brokerLiquidator.tokenWhitelist(address(WBNB)));
+    assertTrue(brokerLiquidator.tokenWhitelist(BNB_ADDRESS));
+    assertTrue(liquidationVault.tokenWhitelist(address(lst)));
+    assertTrue(liquidationVault.tokenWhitelist(address(WBNB)));
+    assertTrue(liquidationVault.tokenWhitelist(BNB_ADDRESS));
+    // the share itself is whitelisted nowhere
+    assertFalse(liquidationVault.tokenWhitelist(address(share)));
+    assertFalse(brokerLiquidator.tokenWhitelist(address(share)));
+    assertFalse(liquidator.tokenWhitelist(address(share)));
+  }
+
+  function testCreateV3FixedTermMarket_shareWithoutNativeLeg() public {
+    ERC20Mock loan = new ERC20Mock();
+    (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()), address(new ERC20Mock()));
+    LendingBroker broker = _newV3Broker(address(loan), address(v3Oracle));
+    _createV3FixedTerm(broker, address(loan), address(share));
+    assertFalse(brokerLiquidator.tokenWhitelist(BNB_ADDRESS));
+    assertFalse(liquidationVault.tokenWhitelist(BNB_ADDRESS));
+  }
+
+  function testCreateV3FixedTermMarket_requiresDepositGuard() public {
+    ERC20Mock loan = new ERC20Mock();
+    (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()));
+    LendingBroker broker = _newV3Broker(address(loan), address(v3Oracle));
+    share.setDepositWhitelistEnabled(false);
+    _expectV3FixedTermRevert(broker, address(loan), address(share), MarketFactory.V3DepositUnguarded.selector);
+
+    // a seeded share needs no whitelist
+    share.setTotalSupply(1);
+    _createV3FixedTerm(broker, address(loan), address(share));
+  }
+
+  function testCreateV3FixedTermMarket_brokerMustUseTheShareOracle() public {
+    ERC20Mock loan = new ERC20Mock();
+    (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()));
+
+    // unpinned share: its oracle must read the share's own resilient oracle
+    MockV3Oracle unbound = new MockV3Oracle(address(share), makeAddr("otherResilientOracle"));
+    LendingBroker bad = _newV3Broker(address(loan), address(unbound));
+    _expectV3FixedTermRevert(bad, address(loan), address(share), MarketFactory.InvalidV3Oracle.selector);
+
+    // pinned share: another oracle of the same share
+    _createV3FixedTerm(_newV3Broker(address(loan), address(v3Oracle)), address(loan), address(share));
+    MockV3Oracle second = new MockV3Oracle(address(share), address(oracle));
+    ERC20Mock loan2 = new ERC20Mock();
+    LendingBroker bad2 = _newV3Broker(address(loan2), address(second));
+    _expectV3FixedTermRevert(bad2, address(loan2), address(share), MarketFactory.InvalidV3Oracle.selector);
+  }
+
+  function testCreateV3FixedTermMarket_sharesPinWithSpotMarkets() public {
+    V3Liquidator v3Liq = _setUpV3();
+    ERC20Mock loan = new ERC20Mock();
+    (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()));
+    // spot market first, then a fixed-term market on the same share
+    _createV3(_v3Market(address(loan), address(share), address(v3Oracle), _noExtra()));
+    LendingBroker broker = _newV3Broker(address(loan), address(v3Oracle));
+    Id id = _createV3FixedTerm(broker, address(loan), address(share));
+
+    assertEq(moolah.providers(id, address(share)), address(share));
+    assertTrue(brokerLiquidator.v3Providers(address(share)));
+    assertTrue(v3Liq.v3Providers(address(share)));
+    // the spot liquidator is not wired to the broker market
+    assertFalse(v3Liq.marketWhitelist(Id.unwrap(id)));
+  }
+
+  /// @dev A registered share behind a broker that does not price with a V3ProviderOracle of it.
+  function testCreateFixedTermMarket_rejectsRegisteredV3Share() public {
+    ERC20Mock loan = new ERC20Mock();
+    (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()));
+    (, MockV3Oracle otherOracle) = _newV3Share(address(new ERC20Mock()));
+    _createV3FixedTerm(_newV3Broker(address(loan), address(v3Oracle)), address(loan), address(share));
+
+    ERC20Mock loan2 = new ERC20Mock();
+    // the generic oracle
+    LendingBroker plain = _newV3Broker(address(loan2), address(oracle));
+    _expectV3FixedTermRevert(plain, address(loan2), address(share), MarketFactory.V3ShareMarket.selector);
+    // another share's V3 oracle
+    LendingBroker foreign = _newV3Broker(address(loan2), address(otherOracle));
+    _expectV3FixedTermRevert(foreign, address(loan2), address(share), MarketFactory.V3ShareMarket.selector);
+  }
+
+  function testCreateV3FixedTermMarket_accessAndPause() public {
+    ERC20Mock loan = new ERC20Mock();
+    (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()));
+    LendingBroker broker = _newV3Broker(address(loan), address(v3Oracle));
+    MarketFactory.FixedTermMarketParams[] memory batch = asBatch(
+      fixedTermParams(broker, address(loan), address(share))
+    );
+
+    vm.expectRevert();
+    marketFactory.batchCreateFixedTermMarkets(batch);
+
+    vm.prank(pauser);
+    marketFactory.pause();
+    vm.prank(operator);
+    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+    marketFactory.batchCreateFixedTermMarkets(batch);
+    // a reverted call leaves no wiring behind
+    assertFalse(brokerLiquidator.v3Providers(address(share)));
+    assertEq(marketFactory.v3OracleOf(address(share)), address(0));
   }
 
   function testSetV3Oracle() public {

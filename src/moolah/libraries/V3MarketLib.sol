@@ -9,6 +9,7 @@ import { IV3Provider } from "../../provider/interfaces/IV3Provider.sol";
 import { IV3ProviderOracle } from "../../provider/interfaces/IV3ProviderOracle.sol";
 import { IV3DexAdapter } from "../../provider/interfaces/IV3DexAdapter.sol";
 import { IV3Liquidator } from "../../liquidator/IV3Liquidator.sol";
+import { IBrokerLiquidator } from "../../liquidator/IBrokerLiquidator.sol";
 import { ILiquidationVault } from "../../liquidator/ILiquidationVault.sol";
 
 /// @dev `params.collateralToken` is the V3Provider share, `params.oracle` its V3ProviderOracle.
@@ -23,6 +24,11 @@ interface IV3Binding {
   function MOOLAH() external view returns (address);
 
   function resilientOracle() external view returns (address);
+}
+
+/// @dev A fixed-term market's oracle is its broker; this is the oracle the broker prices with.
+interface IBrokerOracle {
+  function ORACLE() external view returns (address);
 }
 
 /**
@@ -50,6 +56,7 @@ library V3MarketLib {
   error InvalidV3Oracle();
   error V3DepositUnguarded();
   error InvalidLiquidator();
+  error V3ShareMarket();
 
   event V3ProviderRegistered(address indexed share, address indexed oracle);
 
@@ -70,15 +77,7 @@ library V3MarketLib {
     );
 
     address share = m.params.collateralToken;
-    address oracle = m.params.oracle;
-    address pinned = v3OracleOf[share];
-    if (pinned == address(0)) {
-      validate(address(d.moolah), share, oracle);
-      v3OracleOf[share] = oracle;
-      emit V3ProviderRegistered(share, oracle);
-    } else {
-      require(oracle == pinned, InvalidV3Oracle());
-    }
+    _pin(v3OracleOf, address(d.moolah), share, m.params.oracle);
     // set on every market, like a smart provider: a replacement liquidator or vault gets wired, and a
     // switch MANAGER turned off is turned back on
     _wireProvider(d, share);
@@ -116,6 +115,47 @@ library V3MarketLib {
     _whitelist(d, param.loanToken, false);
   }
 
+  /// @dev The V3-specific part of a fixed-term market. A market is a V3 share market when its broker
+  ///      prices with a V3ProviderOracle of the collateral: pin, preconditions and the BrokerLiquidator
+  ///      wiring happen here, and the factory registers the provider. Any other market returns false.
+  ///      The share lets the broker move seized collateral once the factory calls setMarketBroker.
+  function wireV3FixedTerm(
+    mapping(address => address) storage v3OracleOf,
+    Deps memory d,
+    address share,
+    address broker
+  ) external returns (bool) {
+    // the market's oracle is the broker, so the broker's own oracle decides how the share is priced
+    address oracle = _probe(broker, IBrokerOracle.ORACLE.selector);
+    if (oracle == address(0) || _probe(oracle, IV3ProviderOracle.PROVIDER_SHARE.selector) != share) {
+      // a registered share cannot be listed behind another oracle
+      require(v3OracleOf[share] == address(0), V3ShareMarket());
+      return false;
+    }
+    _pin(v3OracleOf, address(d.moolah), share, oracle);
+    require(IERC20(share).totalSupply() > 0 || IV3Provider(share).depositWhitelistEnabled(), V3DepositUnguarded());
+
+    if (!d.moolah.flashLoanTokenBlacklist(share)) {
+      d.moolah.setFlashLoanTokenBlacklist(share, true);
+    }
+    // marks the share on the BrokerLiquidator: V3 entry points only, never reflowed
+    IBrokerLiquidator brokerLiq = IBrokerLiquidator(d.brokerLiquidator);
+    if (!brokerLiq.v3Providers(share)) {
+      address[] memory providers = new address[](1);
+      providers[0] = share;
+      brokerLiq.batchSetV3Providers(providers, true);
+    }
+    address token0 = IV3Provider(share).TOKEN0();
+    address token1 = IV3Provider(share).TOKEN1();
+    address wrappedNative = IV3Provider(share).WRAPPED_NATIVE();
+    _whitelistBrokerLeg(brokerLiq, d.liquidationVault, token0);
+    _whitelistBrokerLeg(brokerLiq, d.liquidationVault, token1);
+    if (token0 == wrappedNative || token1 == wrappedNative) {
+      _whitelistBrokerLeg(brokerLiq, d.liquidationVault, BNB_ADDRESS);
+    }
+    return true;
+  }
+
   /// @dev Bind share, adapter and oracle. Any oracle proxy can claim a share, so the oracle
   ///      must also use the share's own resilient oracle.
   function validate(address moolah, address share, address oracle) public view {
@@ -130,6 +170,24 @@ library V3MarketLib {
         IV3Binding(oracle).resilientOracle() == IV3Provider(share).resilientOracle(),
       InvalidV3Oracle()
     );
+  }
+
+  /// @dev Read an address getter that `target` may not implement; address(0) when it does not.
+  function _probe(address target, bytes4 selector) private view returns (address) {
+    (bool ok, bytes memory ret) = target.staticcall(abi.encodeWithSelector(selector));
+    return ok && ret.length == 32 ? abi.decode(ret, (address)) : address(0);
+  }
+
+  /// @dev A share's first market pins its oracle; later markets must use the pinned one.
+  function _pin(mapping(address => address) storage v3OracleOf, address moolah, address share, address oracle) private {
+    address pinned = v3OracleOf[share];
+    if (pinned == address(0)) {
+      validate(moolah, share, oracle);
+      v3OracleOf[share] = oracle;
+      emit V3ProviderRegistered(share, oracle);
+    } else {
+      require(oracle == pinned, InvalidV3Oracle());
+    }
   }
 
   /// @dev Per-provider switches: flash-loan blacklist, V3Liquidator provider whitelist and reflow blacklist,
@@ -164,6 +222,16 @@ library V3MarketLib {
     }
     if (includeVault && address(d.liquidationVault) != address(0) && !d.liquidationVault.tokenWhitelist(token)) {
       d.liquidationVault.setTokenWhitelist(token, true);
+    }
+  }
+
+  /// @dev Redeemed legs are sold by the BrokerLiquidator or reflowed to the vault.
+  function _whitelistBrokerLeg(IBrokerLiquidator brokerLiq, ILiquidationVault vault, address token) private {
+    if (!brokerLiq.tokenWhitelist(token)) {
+      brokerLiq.setTokenWhitelist(token, true);
+    }
+    if (address(vault) != address(0) && !vault.tokenWhitelist(token)) {
+      vault.setTokenWhitelist(token, true);
     }
   }
 }
