@@ -375,58 +375,6 @@ contract StableV3ProviderTest is Test {
 
   /* ───────────────────────── zero share price ───────────────────────── */
 
-  /* ───────────────────────── broker transfers ───────────────────────── */
-
-  /// @dev Besides Moolah, only the broker Moolah registered on a market of this share moves shares.
-  function test_transfer_onlyRegisteredBroker() public {
-    (uint256 shares, , ) = _depositRaw(10 ether, 10 ether);
-    address broker = makeAddr("broker");
-    address to = makeAddr("to");
-    vm.prank(user);
-    provider.withdrawShares(marketParams, shares, user, broker);
-
-    // not a broker at all
-    vm.prank(user);
-    vm.expectRevert(V3Provider.OnlyMoolahOrBroker.selector);
-    provider.transfer(to, 1);
-
-    // claims the market, but Moolah has not registered it
-    vm.mockCall(broker, abi.encodeWithSignature("MARKET_ID()"), abi.encode(marketId));
-    vm.prank(broker);
-    vm.expectRevert(V3Provider.OnlyMoolahOrBroker.selector);
-    provider.transfer(to, shares);
-
-    // registered on a market of another collateral
-    Id other = Id.wrap(keccak256("other market"));
-    vm.mockCall(MOOLAH_PROXY, abi.encodeCall(moolah.brokers, (other)), abi.encode(broker));
-    vm.mockCall(broker, abi.encodeWithSignature("MARKET_ID()"), abi.encode(other));
-    vm.prank(broker);
-    vm.expectRevert(V3Provider.OnlyMoolahOrBroker.selector);
-    provider.transfer(to, shares);
-
-    // registered on this share's market: transfer, and transferFrom within an allowance
-    vm.mockCall(broker, abi.encodeWithSignature("MARKET_ID()"), abi.encode(marketId));
-    vm.mockCall(MOOLAH_PROXY, abi.encodeCall(moolah.brokers, (marketId)), abi.encode(broker));
-    vm.prank(broker);
-    provider.transfer(to, shares);
-    assertEq(provider.balanceOf(to), shares);
-
-    vm.prank(broker);
-    vm.expectRevert(); // no allowance
-    provider.transferFrom(to, broker, shares);
-    vm.prank(to);
-    provider.approve(broker, shares);
-    vm.prank(broker);
-    provider.transferFrom(to, broker, shares);
-    assertEq(provider.balanceOf(broker), shares);
-
-    // deregistered in Moolah: the right is gone
-    vm.mockCall(MOOLAH_PROXY, abi.encodeCall(moolah.brokers, (marketId)), abi.encode(address(0)));
-    vm.prank(broker);
-    vm.expectRevert(V3Provider.OnlyMoolahOrBroker.selector);
-    provider.transfer(to, 1);
-  }
-
   /// @dev A position that values to 0 prices at 0: no new borrowing, but a seize-by-amount liquidation
   ///      still clears the borrower and socializes the bad debt (nothing reverts, nothing is overvalued).
   function test_zeroSharePrice_blocksBorrowButLiquidationStillClears() public {

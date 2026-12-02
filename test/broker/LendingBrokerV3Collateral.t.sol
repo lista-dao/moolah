@@ -168,24 +168,59 @@ contract LendingBrokerV3CollateralTest is Test {
 
   /* ─────────────────────── share transfers ────────────────────── */
 
-  /// @dev The broker moves the seized shares because Moolah registered it; nobody else can.
+  /// @dev Besides Moolah, only the broker Moolah registered on a market of this share moves shares.
   function test_onlyRegisteredBrokerMovesShares() public {
-    uint256 shares = _deposit(usdMkt, 10 ether, 10 ether);
+    address broker = address(usdMkt.broker);
+    address to = makeAddr("to");
+    Id id = Id.wrap(usdMkt.id);
+    uint256 shares = _deposit(usdMkt, 10 ether, 10 ether) / 2;
     vm.prank(user);
     provider.withdrawShares(usdMkt.params, shares, user, user);
+
+    // not a broker at all
     vm.prank(user);
     vm.expectRevert(V3Provider.OnlyMoolahOrBroker.selector);
-    provider.transfer(address(liquidator), shares);
+    provider.transfer(to, shares);
 
-    // a broker of another share's market cannot move this share
+    // claims the market, but Moolah registered another broker
+    vm.mockCall(user, abi.encodeWithSignature("MARKET_ID()"), abi.encode(id));
+    vm.prank(user);
+    vm.expectRevert(V3Provider.OnlyMoolahOrBroker.selector);
+    provider.transfer(to, shares);
+    vm.clearMockedCalls();
+
+    // the registered broker: transfer, and transferFrom within an allowance
+    vm.prank(user);
+    provider.withdrawShares(usdMkt.params, shares, user, broker);
+    vm.prank(broker);
+    provider.transfer(to, shares);
+    assertEq(provider.balanceOf(to), shares);
+
+    vm.prank(broker);
+    vm.expectRevert(); // no allowance
+    provider.transferFrom(to, broker, shares);
+    vm.prank(to);
+    provider.approve(broker, shares);
+    vm.prank(broker);
+    provider.transferFrom(to, broker, shares);
+    assertEq(provider.balanceOf(broker), shares);
+
+    // registered on a market of another collateral
     vm.mockCall(
       MOOLAH_PROXY,
-      abi.encodeCall(moolah.idToMarketParams, (Id.wrap(usdMkt.id))),
-      abi.encode(MarketParams(LISUSD, TOKEN0, address(usdMkt.broker), IRM, LLTV))
+      abi.encodeCall(moolah.idToMarketParams, (id)),
+      abi.encode(MarketParams(LISUSD, TOKEN0, broker, IRM, LLTV))
     );
-    vm.prank(address(usdMkt.broker));
+    vm.prank(broker);
     vm.expectRevert(V3Provider.OnlyMoolahOrBroker.selector);
-    provider.transfer(address(liquidator), 0);
+    provider.transfer(to, shares);
+    vm.clearMockedCalls();
+
+    // deregistered in Moolah: the right is gone
+    vm.mockCall(MOOLAH_PROXY, abi.encodeCall(moolah.brokers, (id)), abi.encode(address(0)));
+    vm.prank(broker);
+    vm.expectRevert(V3Provider.OnlyMoolahOrBroker.selector);
+    provider.transfer(to, shares);
   }
 
   /* ───────────────────── liquidateV3Collateral ────────────────── */
