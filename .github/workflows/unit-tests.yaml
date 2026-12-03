@@ -1,5 +1,27 @@
 name: Run foundry tests
-on: [push, pull_request]
+on:
+  # PR commits are covered by the pull_request run (which tests the merge result);
+  # push only runs on master so it keeps the build cache warm for new PRs.
+  push:
+    branches: [master]
+    paths-ignore:
+      - "**/*.md"
+      - "**/*.pdf"
+      - "docs/**"
+      - "broadcast/**"
+      - "LICENSE*"
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "**/*.pdf"
+      - "docs/**"
+      - "broadcast/**"
+      - "LICENSE*"
+
+# A newer push to the same PR supersedes the running check; master runs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   FOUNDRY_PROFILE: ci
@@ -19,7 +41,10 @@ jobs:
       - name: Lint code
         run: npm run check
 
-  unit-tests:
+  # Unit and fork tests run in one job so the via_ir build happens once and the full
+  # build output is what gets cached. Fork suites themselves take seconds; the cost
+  # was always compilation.
+  tests:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository and submodules
@@ -32,71 +57,40 @@ jobs:
         # Pinned: foundry-toolchain@v1 tracks the latest stable, and 1.8.3 tightened how
         # vm.expectRevert matches a custom-error selector against a string revert, which fails
         # several suites that pass on 1.8.1. Unpin once those expectations are updated.
+        # The action also caches ~/.foundry/cache/rpc (fork RPC responses) per job and commit.
         uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.8.1
 
       - name: Install submodule node_modules
         run: |
-         cd lib/lista-dao-contracts.git
-         yarn install
-      - name: Cache Foundry build
-        uses: actions/cache@v4
+          cd lib/lista-dao-contracts.git
+          yarn install
+
+      # Keyed per commit and saved even when tests fail, so every run leaves a complete
+      # build behind. PRs fall back to the newest cache from their own branch or master
+      # and only recompile what changed.
+      - name: Restore Foundry build cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             out/
             cache/
-          key: forge-build-${{ hashFiles('src/**/*.sol', 'test/**/*.sol', 'foundry.toml') }}
+          key: forge-build-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
-            forge-build-
+            forge-build-${{ runner.os }}-
 
-      - name: Run unit tests
-        run: forge test -vvv --no-match-contract "ETHProviderTest|BNBProviderTest|SmartProviderTest|SlisBNBxMinterTest|AlpahIrmMainnetTest|OracleAdaptorTest|PTLinearDiscount|MoolahVaultFactoryTest|MoolahVaultAccountForkTest"
+      - name: Run tests
+        run: forge test -vvv
         env:
           ETH_RPC: ${{ secrets.ETH_RPC }}
           BSC_RPC: ${{ secrets.BSC_RPC }}
 
-  fork-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository and submodules
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          fetch-depth: 1
-
-      - name: Install Foundry
-        # Pinned: foundry-toolchain@v1 tracks the latest stable, and 1.8.3 tightened how
-        # vm.expectRevert matches a custom-error selector against a string revert, which fails
-        # several suites that pass on 1.8.1. Unpin once those expectations are updated.
-        uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: v1.8.1
-
-      - name: Install submodule node_modules
-        run: |
-         cd lib/lista-dao-contracts.git
-         yarn install
-      - name: Cache Foundry build
-        uses: actions/cache@v4
+      - name: Save Foundry build cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
         with:
           path: |
             out/
             cache/
-          key: forge-build-${{ hashFiles('src/**/*.sol', 'test/**/*.sol', 'foundry.toml') }}
-          restore-keys: |
-            forge-build-
-
-      - name: Cache RPC responses
-        uses: actions/cache@v4
-        with:
-          path: ~/.foundry/cache/rpc
-          key: forge-rpc-${{ hashFiles('test/**/*.sol') }}
-          restore-keys: |
-            forge-rpc-
-
-      - name: Run fork tests
-        run: forge test -vvv --match-contract "ETHProviderTest|BNBProviderTest|SmartProviderTest|SlisBNBxMinterTest|AlpahIrmMainnetTest|OracleAdaptorTest|PTLinearDiscount|MoolahVaultFactoryTest|MoolahVaultAccountForkTest"
-        env:
-          ETH_RPC: ${{ secrets.ETH_RPC }}
-          BSC_RPC: ${{ secrets.BSC_RPC }}
+          key: forge-build-${{ runner.os }}-${{ github.sha }}
