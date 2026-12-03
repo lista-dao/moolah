@@ -24,7 +24,7 @@ contract PTLinearDiscountMarketOracleTest is Test {
   address admin = address(0x01);
 
   function setUp() public {
-    vm.createSelectFork("https://bsc-dataseed.bnbchain.org");
+    vm.createSelectFork(vm.envString("BSC_RPC"), 137170000);
 
     PTLinearDiscountMarketOracle impl = new PTLinearDiscountMarketOracle();
     ERC1967Proxy proxy_ = new ERC1967Proxy(

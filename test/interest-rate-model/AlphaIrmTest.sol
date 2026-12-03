@@ -20,7 +20,7 @@ contract AlpahIrmMainnetTest is Test {
   bytes32 private constant IMPLEMENTATION_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
 
   function setUp() external {
-    vm.createSelectFork("https://bsc-dataseed.bnbchain.org");
+    vm.createSelectFork(vm.envString("BSC_RPC"), 137170000);
 
     address impl = address(new FixedRateIrm(moolah));
 

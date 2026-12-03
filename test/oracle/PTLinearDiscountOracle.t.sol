@@ -21,7 +21,7 @@ contract PTLinearDiscountOracleTest is Test {
   address admin = address(0x01);
 
   function setUp() public {
-    vm.createSelectFork("https://bsc-dataseed.bnbchain.org");
+    vm.createSelectFork(vm.envString("BSC_RPC"), 137170000);
 
     vm.mockCall(loanTokenOracle, abi.encodeWithSelector(IOracle.peek.selector, loanAsset), abi.encode(1e8));
 

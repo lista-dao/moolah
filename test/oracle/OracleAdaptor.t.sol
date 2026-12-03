@@ -16,7 +16,7 @@ contract OracleAdaptorTest is Test {
   address admin = address(0x01);
 
   function setUp() public {
-    vm.createSelectFork("https://bsc-dataseed.bnbchain.org");
+    vm.createSelectFork(vm.envString("BSC_RPC"), 137170000);
     address[] memory srcAsset = new address[](1);
     address[] memory targetAsset = new address[](1);
     ptClisBnb = new ERC20Mock();
