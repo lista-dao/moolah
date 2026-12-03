@@ -17,6 +17,10 @@ on:
       - "docs/**"
       - "broadcast/**"
       - "LICENSE*"
+  # Nightly full invariant campaign (02:00 UTC+8); PR runs use a reduced one (see foundry.toml).
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
 
 # A newer push to the same PR supersedes the running check; master runs are never cancelled.
 concurrency:
@@ -81,7 +85,9 @@ jobs:
             forge-build-${{ runner.os }}-
 
       - name: Run tests
-        run: forge test -vvv
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then export FOUNDRY_INVARIANT_RUNS=256; fi
+          forge test -vvv
         env:
           ETH_RPC: ${{ secrets.ETH_RPC }}
           BSC_RPC: ${{ secrets.BSC_RPC }}
