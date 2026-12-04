@@ -52,6 +52,10 @@ contract MockV3Share {
   function setTokenOverride(address token) external {
     tokenOverride = token;
   }
+
+  function symbol() external pure returns (string memory) {
+    return "V3LP";
+  }
 }
 
 /// @dev The V3ProviderOracle surface MarketFactory and Moolah.createMarket read.
