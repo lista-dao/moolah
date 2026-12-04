@@ -25,7 +25,7 @@ contract MoolahVaultFactoryTest is Test {
   IMoolahVaultFactory factory;
 
   function setUp() public {
-    vm.createSelectFork("https://bsc-dataseed.bnbchain.org");
+    vm.createSelectFork(vm.envString("BSC_RPC"), 137170000);
 
     admin = makeAddr("admin");
     curator = makeAddr("curator");

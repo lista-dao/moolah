@@ -17,6 +17,11 @@ on:
       - "docs/**"
       - "broadcast/**"
       - "LICENSE*"
+  # Nightly full run (02:00 UTC+8): test/fork/ suites plus the full invariant campaign,
+  # both of which PR runs skip or reduce (see foundry.toml).
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
 
 # A newer push to the same PR supersedes the running check; master runs are never cancelled.
 concurrency:
@@ -81,7 +86,19 @@ jobs:
             forge-build-${{ runner.os }}-
 
       - name: Run tests
-        run: forge test -vvv
+        # test/fork/ holds fork suites for features already live on mainnet. They are
+        # skipped on PR and master runs (not even compiled) and covered by the nightly
+        # and manual runs, which also restore the full invariant campaign.
+        run: |
+          case "${{ github.event_name }}" in
+            schedule|workflow_dispatch)
+              export FOUNDRY_INVARIANT_RUNS=256
+              forge test -vvv
+              ;;
+            *)
+              forge test -vvv --no-match-path "test/fork/**"
+              ;;
+          esac
         env:
           ETH_RPC: ${{ secrets.ETH_RPC }}
           BSC_RPC: ${{ secrets.BSC_RPC }}

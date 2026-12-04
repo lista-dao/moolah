@@ -89,4 +89,6 @@ When writing or fixing Foundry tests, pay close attention to: tick spacing align
 
 Fork tests call `vm.createSelectFork(vm.envString("BSC_RPC"), <block>)` in `setUp`. When testing `PositionMigrator`, three contracts must be upgraded in setUp before the migration runs (via `IProxyAdmin.upgrade` / `IUUPSUpgradeable.upgradeTo`): `Interaction`, `HelioProviderV2`, and `SlisBNBProvider`. The `Interaction.migrator()` return value is `vm.mockCall`-ed to return the migrator address.
 
+Fork suites for features already live on mainnet (e.g. the `PositionMigrator` suites) live in `test/fork/`. CI skips that directory on PR and master runs (`--no-match-path "test/fork/**"`) and runs it nightly; move a fork suite there once its feature has shipped.
+
 To create a fresh Moolah market in a test, the test contract needs `OPERATOR` role — grant it via `IAccessControl(address(MOOLAH)).grantRole(keccak256("OPERATOR"), address(this))` while pranked as the timelock admin (who holds `DEFAULT_ADMIN_ROLE`).
