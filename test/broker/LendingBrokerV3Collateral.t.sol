@@ -189,21 +189,19 @@ contract LendingBrokerV3CollateralTest is Test {
     provider.transfer(to, shares);
     vm.clearMockedCalls();
 
-    // the registered broker: transfer, and transferFrom within an allowance
+    // the registered broker can transfer its own balance
     vm.prank(user);
     provider.withdrawShares(usdMkt.params, shares, user, broker);
     vm.prank(broker);
     provider.transfer(to, shares);
     assertEq(provider.balanceOf(to), shares);
 
-    vm.prank(broker);
-    vm.expectRevert(); // no allowance
-    provider.transferFrom(to, broker, shares);
+    // transferFrom stays Moolah-only, even within an allowance
     vm.prank(to);
     provider.approve(broker, shares);
     vm.prank(broker);
+    vm.expectRevert(V3Provider.OnlyMoolah.selector);
     provider.transferFrom(to, broker, shares);
-    assertEq(provider.balanceOf(broker), shares);
 
     // registered on a market of another collateral
     vm.mockCall(

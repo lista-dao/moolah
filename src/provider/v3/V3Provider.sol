@@ -221,9 +221,10 @@ abstract contract V3Provider is
   /* ──────────────────── ERC20 transfer restrictions ───────────────── */
 
   /// @dev Only Moolah, or the broker Moolah registered on a market of this share, may transfer shares
-  ///      (prevents orphaning the position by moving collateral out).
+  ///      (prevents orphaning the position by moving collateral out). The broker passes seized shares
+  ///      on to its liquidator; Moolah.setMarketBroker is the only switch, so no role is kept here.
   function transfer(address to, uint256 value) public override(ERC20Upgradeable, IERC20) returns (bool) {
-    _requireMoolahOrBroker();
+    if (msg.sender != address(MOOLAH)) V3ProviderLib.requireBroker(MOOLAH);
     _transfer(msg.sender, to, value);
     return true;
   }
@@ -233,7 +234,7 @@ abstract contract V3Provider is
     address to,
     uint256 value
   ) public override(ERC20Upgradeable, IERC20) returns (bool) {
-    _requireMoolahOrBroker();
+    if (msg.sender != address(MOOLAH)) revert OnlyMoolah();
     _spendAllowance(from, msg.sender, value); // decrement the granted allowance like a standard ERC20 pull
     _transfer(from, to, value);
     return true;
@@ -673,12 +674,6 @@ abstract contract V3Provider is
   function _afterCollateralChange(Id id, address account) internal virtual {}
 
   /* ─────────────────────────── internals ──────────────────────────── */
-
-  /// @dev A fixed-term broker passes seized shares on to its liquidator; Moolah.setMarketBroker is the
-  ///      only switch, so no role is kept here.
-  function _requireMoolahOrBroker() internal view {
-    if (msg.sender != address(MOOLAH)) V3ProviderLib.requireBroker(MOOLAH);
-  }
 
   function _isSenderAuthorized(address onBehalf) internal view returns (bool) {
     return msg.sender == onBehalf || MOOLAH.isAuthorized(onBehalf, msg.sender);
