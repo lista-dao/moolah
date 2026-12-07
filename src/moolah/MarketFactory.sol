@@ -58,6 +58,8 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
 
   bytes32 public constant OPERATOR = keccak256("OPERATOR");
   bytes32 public constant PAUSER = keccak256("PAUSER");
+  /// @dev Unpauses. Not granted in initialize: DEFAULT_ADMIN grants it.
+  bytes32 public constant MANAGER = keccak256("MANAGER");
 
   // V3 errors are raised by V3MarketLib; declared here so they decode against the factory ABI
   error V3LiquidatorNotSet();
@@ -547,7 +549,7 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   /**
    * @dev unpause contract
    */
-  function unpause() external onlyRole(OPERATOR) {
+  function unpause() external onlyRole(MANAGER) {
     _unpause();
   }
 

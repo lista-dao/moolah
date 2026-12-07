@@ -88,6 +88,13 @@ contract PublicLiquidator is
     _grantRole(DEFAULT_ADMIN_ROLE, admin);
     _grantRole(MANAGER, manager);
     _grantRole(BOT, bot);
+    _setRoleAdmin(BOT, MANAGER);
+  }
+
+  /// @dev Post-upgrade step for a live proxy: MANAGER, not DEFAULT_ADMIN, rotates the BOT key. New
+  ///      deployments set this in initialize; call via upgradeToAndCall for existing ones.
+  function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    _setRoleAdmin(BOT, MANAGER);
   }
 
   /// @dev Emergency kill switch (PAUSER). Halts all liquidation entry points. redeemSmartCollateral

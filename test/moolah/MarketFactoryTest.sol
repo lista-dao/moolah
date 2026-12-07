@@ -1309,6 +1309,31 @@ contract MarketFactoryTest is Test {
     _createV3(m);
   }
 
+  /// @dev PAUSER pauses; only MANAGER, granted by DEFAULT_ADMIN, unpauses.
+  function testUnpauseOnlyManager() public {
+    bytes32 managerRole = marketFactory.MANAGER();
+    vm.prank(pauser);
+    marketFactory.pause();
+
+    vm.prank(operator);
+    vm.expectRevert();
+    marketFactory.unpause();
+    vm.prank(admin);
+    vm.expectRevert();
+    marketFactory.unpause();
+
+    // OPERATOR cannot hand itself the role
+    vm.prank(operator);
+    vm.expectRevert();
+    marketFactory.grantRole(managerRole, operator);
+
+    vm.prank(admin);
+    marketFactory.grantRole(managerRole, manager);
+    vm.prank(manager);
+    marketFactory.unpause();
+    assertFalse(marketFactory.paused());
+  }
+
   function testCreateV3Market_revertsAtomicallyWithoutV3LiquidatorRole() public {
     V3Liquidator v3Liq = _newV3Liquidator();
     vm.prank(admin);
