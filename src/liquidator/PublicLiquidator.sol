@@ -97,8 +97,9 @@ contract PublicLiquidator is
     _setRoleAdmin(BOT, MANAGER);
   }
 
-  /// @dev Emergency kill switch (PAUSER). Halts all liquidation entry points. redeemSmartCollateral
-  ///      stays open so liquidators can still claim LP they already seized; admin setters stay callable.
+  /// @dev Emergency kill switch (PAUSER). Halts all liquidation entry points and the BOT whitelist
+  ///      setters, so a BOT key cannot open markets or users while paused. redeemSmartCollateral stays
+  ///      open so liquidators can still claim LP they already seized; MANAGER setters stay callable.
   function pause() external onlyRole(PAUSER) {
     _pause();
   }
@@ -110,7 +111,7 @@ contract PublicLiquidator is
   /// @dev sets the market whitelist.
   /// @param id The id of the market.
   /// @param status The status of the market.
-  function setMarketWhitelist(bytes32 id, bool status) external onlyRole(BOT) {
+  function setMarketWhitelist(bytes32 id, bool status) external onlyRole(BOT) whenNotPaused {
     require(IMoolah(MOOLAH).idToMarketParams(id).loanToken != address(0), "Invalid market");
     require(!IMoolah(MOOLAH).isLiquidationWhitelist(id, address(0)), "market is already open for liquidate");
     require(marketWhitelist[id] != status, WhitelistSameStatus());
@@ -122,7 +123,7 @@ contract PublicLiquidator is
   /// @param id The id of the market.
   /// @param user The address of the user.
   /// @param status The status of the user.
-  function setMarketUserWhitelist(bytes32 id, address user, bool status) external onlyRole(BOT) {
+  function setMarketUserWhitelist(bytes32 id, address user, bool status) external onlyRole(BOT) whenNotPaused {
     require(IMoolah(MOOLAH).idToMarketParams(id).loanToken != address(0), "Invalid market");
     require(
       !marketWhitelist[id] && !IMoolah(MOOLAH).isLiquidationWhitelist(id, address(0)),
