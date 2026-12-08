@@ -72,8 +72,9 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   /// @dev Set for the duration of a keeperLiquidate call: the address the callback pulls the
   ///      repayment from. Non-zero means the vault (fundSource) and local balance must not be used.
   address private _keeper;
-  /// @dev Whitelisted V3Providers. The provider is its own share token, so this also marks the token:
-  ///      it is never reflowed and its markets must use the V3 entry points. Storage appended.
+  /// @dev V3Providers the V3 entry points may use. The provider is its own share token; listing one
+  ///      also puts it in reflowBlacklist, which keeps marking the token after a delisting. Storage
+  ///      appended.
   mapping(address => bool) public v3Providers;
 
   bytes32 public constant MANAGER = keccak256("MANAGER"); // manager role
@@ -945,7 +946,10 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     return (amount0, amount1);
   }
 
-  /// @dev sets the V3 providers.
+  /// @dev sets the V3 providers. Listing also reflow-blacklists the share. Delisting is a kill switch:
+  ///      it only closes the V3 entry points, so the share's markets cannot be liquidated here until
+  ///      it is listed again. The share stays in reflowBlacklist (clear it with setReflowBlacklist),
+  ///      so the plain entry points keep rejecting its markets.
   /// @param providers The array of V3Providers.
   /// @param status The status of the providers.
   function batchSetV3Providers(address[] calldata providers, bool status) external onlyRole(MANAGER) {
@@ -954,6 +958,10 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
       require(provider != address(0), ZERO_ADDRESS);
       v3Providers[provider] = status;
       emit V3ProvidersChanged(provider, status);
+      if (status && !reflowBlacklist[provider]) {
+        reflowBlacklist[provider] = true;
+        emit ReflowBlacklistChanged(provider, true);
+      }
     }
   }
 

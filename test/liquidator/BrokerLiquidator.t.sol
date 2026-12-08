@@ -171,10 +171,12 @@ contract BrokerLiquidatorTest is BaseTest {
     vm.prank(MANAGER_ADDR);
     brokerLiquidator.batchSetV3Providers(providers, true);
     assertTrue(brokerLiquidator.v3Providers(providers[0]));
+    assertTrue(brokerLiquidator.reflowBlacklist(providers[0]), "listing marks the share");
 
     vm.prank(MANAGER_ADDR);
     brokerLiquidator.batchSetV3Providers(providers, false);
     assertFalse(brokerLiquidator.v3Providers(providers[0]));
+    assertTrue(brokerLiquidator.reflowBlacklist(providers[0]), "delisting keeps the mark");
 
     providers[0] = address(0);
     vm.prank(MANAGER_ADDR);
@@ -201,6 +203,40 @@ contract BrokerLiquidatorTest is BaseTest {
     vm.prank(BOT);
     vm.expectRevert(BrokerLiquidator.SmartCollateralMustUseDedicatedFunction.selector);
     brokerLiquidator.liquidate(id, address(1), 1e18, 0);
+  }
+
+  /// @dev Delisting a V3 share only closes the V3 entry points: the plain ones keep rejecting its
+  ///      market up front, also for a keeper assigned before the share was listed.
+  function testDelistedV3ShareStaysRejectedByPlainEntries() public {
+    MockBrokerForLiquidation mockBroker = new MockBrokerForLiquidation(marketParams.id());
+    bytes32 id = _registerMarket(marketParams, address(mockBroker));
+    address keeper = makeAddr("keeper");
+    vm.startPrank(MANAGER_ADDR);
+    brokerLiquidator.setKeeper(keeper, true);
+    brokerLiquidator.setMarketKeeper(id, keeper, true);
+
+    address[] memory providers = new address[](1);
+    providers[0] = marketParams.collateralToken;
+    brokerLiquidator.batchSetV3Providers(providers, true);
+    brokerLiquidator.batchSetV3Providers(providers, false);
+    vm.stopPrank();
+
+    vm.prank(BOT);
+    vm.expectRevert(BrokerLiquidator.SmartCollateralMustUseDedicatedFunction.selector);
+    brokerLiquidator.liquidate(id, address(1), 1e18, 0);
+
+    vm.prank(keeper);
+    vm.expectRevert(BrokerLiquidator.SmartCollateralMustUseDedicatedFunction.selector);
+    brokerLiquidator.keeperLiquidate(id, address(1), 1e18, 0, type(uint256).max);
+
+    vm.prank(BOT);
+    vm.expectRevert(BrokerLiquidator.NotWhitelisted.selector);
+    brokerLiquidator.liquidateV3Collateral(id, address(1), 1e18, 0, 0, 0);
+
+    // retiring the mark is a separate, deliberate step
+    vm.prank(MANAGER_ADDR);
+    brokerLiquidator.setReflowBlacklist(providers[0], false);
+    assertFalse(brokerLiquidator.reflowBlacklist(providers[0]));
   }
 
   // ==================== _isSmartCollateral (via liquidate) ====================
