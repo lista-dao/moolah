@@ -326,6 +326,8 @@ contract V3Liquidator is
   ) external nonReentrant whenNotPaused onlyRole(BOT) {
     require(marketWhitelist[id], NotWhitelisted());
     IMoolah.MarketParams memory params = IMoolah(MOOLAH).idToMarketParams(id);
+    // seized shares stay here until redeemV3Shares, which requires the same listing
+    require(v3Providers[params.collateralToken], NotWhitelisted());
 
     // Non-redeeming callback: lets the shared pool (if set) fund the repayment; the callback approves
     // the exact repaidAssets. With fundSource == 0 this is the legacy pre-funded path — the contract

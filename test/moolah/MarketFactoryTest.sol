@@ -1569,10 +1569,6 @@ contract MarketFactoryTest is Test {
     (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()));
     MockV3Oracle replacement = new MockV3Oracle(address(share), address(oracle));
 
-    vm.prank(admin);
-    vm.expectRevert(MarketFactory.InvalidV3Share.selector);
-    marketFactory.setV3Oracle(address(share), address(replacement)); // not registered yet
-
     _createV3(_v3Market(address(new ERC20Mock()), address(share), address(v3Oracle), _noExtra()));
 
     vm.expectRevert();
@@ -1587,6 +1583,42 @@ contract MarketFactoryTest is Test {
     marketFactory.setV3Oracle(address(share), address(replacement));
     assertEq(marketFactory.v3OracleOf(address(share)), address(replacement));
     _createV3(_v3Market(address(new ERC20Mock()), address(share), address(replacement), _noExtra()));
+  }
+
+  /// @dev A share whose markets predate the factory's V3 support can be registered by the admin, after
+  ///      which the factory's V3 share guards apply to it.
+  function testSetV3Oracle_registersUnpinnedShare() public {
+    (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()));
+    MarketParams memory p = MarketParams({
+      loanToken: address(new ERC20Mock()),
+      collateralToken: address(share),
+      oracle: address(v3Oracle),
+      irm: address(irm),
+      lltv: lltv80
+    });
+
+    vm.expectRevert();
+    marketFactory.setV3Oracle(address(share), address(v3Oracle)); // not admin
+
+    // the binding is still validated
+    MockV3Oracle foreign = new MockV3Oracle(address(share), makeAddr("otherResilientOracle"));
+    vm.prank(admin);
+    vm.expectRevert(MarketFactory.InvalidV3Oracle.selector);
+    marketFactory.setV3Oracle(address(share), address(foreign));
+    share.setTokenOverride(makeAddr("notTheShare"));
+    vm.prank(admin);
+    vm.expectRevert(MarketFactory.InvalidV3Share.selector);
+    marketFactory.setV3Oracle(address(share), address(v3Oracle));
+    share.setTokenOverride(address(0));
+
+    vm.prank(admin);
+    marketFactory.setV3Oracle(address(share), address(v3Oracle));
+    assertEq(marketFactory.v3OracleOf(address(share)), address(v3Oracle));
+
+    // the generic path now rejects the share
+    vm.prank(operator);
+    vm.expectRevert(MarketFactory.V3ShareMarket.selector);
+    marketFactory.createMarket(p, new address[](0), new address[](0), false, false, false);
   }
 
   function testSetV3Liquidator() public {

@@ -416,6 +416,17 @@ contract V3LiquidatorTest is Test {
     assertEq(IERC20(LISUSD).allowance(address(liquidator), MOOLAH_PROXY), 0, "loanToken allowance cleared");
   }
 
+  /// @dev A whitelisted market whose share is delisted is not liquidated: the seized shares could not
+  ///      be redeemed afterwards.
+  function test_liquidate_revertsIfProviderDelisted() public {
+    vm.prank(manager);
+    liquidator.setV3ProviderWhitelist(address(provider), false);
+
+    vm.prank(bot);
+    vm.expectRevert(V3Liquidator.NotWhitelisted.selector);
+    liquidator.liquidate(Id.unwrap(marketId), user, 1, 0);
+  }
+
   function test_liquidate_revertsIfMarketNotWhitelisted() public {
     vm.prank(manager);
     liquidator.setMarketWhitelist(Id.unwrap(marketId), false);

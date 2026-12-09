@@ -534,12 +534,12 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   }
 
   /**
-   * @dev Re-pin a registered share's oracle for its future markets; existing markets keep theirs.
+   * @dev Pin a share's oracle for its future markets; existing markets keep theirs. Also registers a
+   *      share whose markets predate the factory's V3 support, so the V3 share guards cover it.
    * @param share The V3 share
-   * @param oracle Its new V3ProviderOracle
+   * @param oracle Its V3ProviderOracle
    */
   function setV3Oracle(address share, address oracle) external onlyRole(DEFAULT_ADMIN_ROLE) {
-    require(v3OracleOf[share] != address(0), InvalidV3Share());
     V3MarketLib.validate(address(moolah), share, oracle);
     v3OracleOf[share] = oracle;
     emit V3ProviderRegistered(share, oracle);
