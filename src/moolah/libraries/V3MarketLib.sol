@@ -4,6 +4,7 @@ pragma solidity 0.8.34;
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { MarketParams, Id, IMoolah } from "moolah/interfaces/IMoolah.sol";
 import { MarketParamsLib } from "moolah/libraries/MarketParamsLib.sol";
+import { WAD } from "moolah/libraries/MathLib.sol";
 import { IProvider } from "../../provider/interfaces/IProvider.sol";
 import { IV3Provider } from "../../provider/interfaces/IV3Provider.sol";
 import { IV3ProviderOracle } from "../../provider/interfaces/IV3ProviderOracle.sol";
@@ -57,6 +58,7 @@ library V3MarketLib {
   error V3DepositUnguarded();
   error InvalidLiquidator();
   error V3ShareMarket();
+  error InvalidLltv();
 
   event V3ProviderRegistered(address indexed share, address indexed oracle);
 
@@ -67,6 +69,7 @@ library V3MarketLib {
     Deps memory d,
     V3MarketParams calldata m
   ) external returns (Id id) {
+    require(m.params.lltv < WAD, InvalidLltv());
     IV3Liquidator v3Liq = d.v3Liquidator;
     require(address(v3Liq) != address(0), V3LiquidatorNotSet());
     // reflow into the factory's vault (or nowhere), and draw from it only if registered there

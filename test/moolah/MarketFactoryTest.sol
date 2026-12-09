@@ -1309,6 +1309,55 @@ contract MarketFactoryTest is Test {
     _createV3(m);
   }
 
+  /// @dev The factory never creates a 100% LLTV market, even with that LLTV enabled on Moolah.
+  function testCreateMarket_rejectsFullLltv() public {
+    uint256 fullLltv = 1 ether;
+    vm.prank(manager);
+    moolah.enableLltv(fullLltv);
+    ERC20Mock loan = new ERC20Mock();
+    ERC20Mock coll = new ERC20Mock();
+    oracle.setPrice(address(loan), 1e8);
+    oracle.setPrice(address(coll), 1e8);
+
+    // common market
+    MarketParams memory p = MarketParams({
+      loanToken: address(loan),
+      collateralToken: address(coll),
+      oracle: address(oracle),
+      irm: address(irm),
+      lltv: fullLltv
+    });
+    vm.prank(operator);
+    vm.expectRevert(MarketFactory.InvalidLltv.selector);
+    marketFactory.createMarket(p, new address[](0), new address[](0), false, false, false);
+
+    // fixed-term market
+    LendingBroker broker = newLendingBroker(address(newRelayer(address(loan))));
+    MarketFactory.FixedTermMarketParams memory fp = fixedTermParams(broker, address(loan), address(coll));
+    fp.lltv = fullLltv;
+    MarketFactory.FixedTermMarketParams[] memory batch = asBatch(fp);
+    vm.prank(operator);
+    vm.expectRevert(MarketFactory.InvalidLltv.selector);
+    marketFactory.batchCreateFixedTermMarkets(batch);
+
+    // V3 share market
+    _setUpV3();
+    (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()));
+    V3MarketParams[] memory ms = new V3MarketParams[](1);
+    ms[0] = _v3Market(address(loan), address(share), address(v3Oracle), _noExtra());
+    ms[0].params.lltv = fullLltv;
+    vm.prank(operator);
+    vm.expectRevert(MarketFactory.InvalidLltv.selector);
+    marketFactory.batchCreateV3Markets(ms);
+
+    // one wei below is accepted
+    p.lltv = fullLltv - 1;
+    vm.prank(manager);
+    moolah.enableLltv(p.lltv);
+    vm.prank(operator);
+    marketFactory.createMarket(p, new address[](0), new address[](0), false, false, false);
+  }
+
   /// @dev PAUSER pauses; only MANAGER, granted by DEFAULT_ADMIN, unpauses.
   function testUnpauseOnlyManager() public {
     bytes32 managerRole = marketFactory.MANAGER();

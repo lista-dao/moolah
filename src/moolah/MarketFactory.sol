@@ -5,6 +5,7 @@ import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgrade
 import { PausableUpgradeable } from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import { MarketParams, Id, IMoolah } from "moolah/interfaces/IMoolah.sol";
 import { MarketParamsLib } from "moolah/libraries/MarketParamsLib.sol";
+import { WAD } from "moolah/libraries/MathLib.sol";
 import { ILiquidator } from "liquidator/ILiquidator.sol";
 import { IListaRevenueDistributor } from "moolah/interfaces/IListaRevenueDistributor.sol";
 import { IBuyBack } from "moolah/interfaces/IBuyBack.sol";
@@ -69,6 +70,9 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   error V3DepositUnguarded();
   error InvalidLiquidator();
   error V3ShareMarket();
+  /// @dev A 100% LLTV market has no liquidation incentive; the factory never creates one, even if
+  ///      Moolah has the LLTV enabled.
+  error InvalidLltv();
 
   event BrokerMarketDeployed(FixedTermMarketParams fixedTermMarketParams, Id marketId, address broker);
   event CommonMarketDeployed(MarketParams marketParams, Id marketId);
@@ -233,6 +237,7 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
     bool liquidatorSmartProvider,
     bool stockCollateral
   ) private whenNotPaused {
+    require(param.lltv < WAD, InvalidLltv());
     require(v3OracleOf[param.collateralToken] == address(0), V3ShareMarket());
     Id id = param.id();
     // moolah create market
@@ -289,6 +294,7 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   }
 
   function _createFixedTermMarket(FixedTermMarketParams memory param) private whenNotPaused returns (Id) {
+    require(param.lltv < WAD, InvalidLltv());
     IBroker broker = IBroker(param.broker);
     require(param.broker != address(0), "Zero broker address");
     require(address(rateCalculator) != address(0), "RateCalculator not set");
