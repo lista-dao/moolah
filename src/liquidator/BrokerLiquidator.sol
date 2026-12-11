@@ -11,6 +11,8 @@ import { IBrokerBase } from "../broker/interfaces/IBroker.sol";
 import { Id, MarketParams, IMoolah } from "moolah/interfaces/IMoolah.sol";
 import { IBrokerLiquidator } from "./IBrokerLiquidator.sol";
 import { ISmartProvider } from "../provider/interfaces/IProvider.sol";
+import { IV3Provider } from "../provider/interfaces/IV3Provider.sol";
+import { IWBNB } from "../provider/interfaces/IWBNB.sol";
 import { ILiquidationVault } from "./ILiquidationVault.sol";
 
 /// @dev PausableUpgradeable (OZ v5) keeps its state in an ERC-7201 namespaced slot, so adding it to
@@ -70,6 +72,10 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   /// @dev Set for the duration of a keeperLiquidate call: the address the callback pulls the
   ///      repayment from. Non-zero means the vault (fundSource) and local balance must not be used.
   address private _keeper;
+  /// @dev V3Providers the V3 entry points may use. The provider is its own share token; listing one
+  ///      also puts it in reflowBlacklist, which keeps marking the token after a delisting. Storage
+  ///      appended.
+  mapping(address => bool) public v3Providers;
 
   bytes32 public constant MANAGER = keccak256("MANAGER"); // manager role
   bytes32 public constant BOT = keccak256("BOT"); // bot role
@@ -82,6 +88,7 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   event PairWhitelistChanged(address pair, bool added);
   event SellToken(address pair, address tokenIn, address tokenOut, uint256 amountIn, uint256 amountOutMin);
   event SmartProvidersChanged(address provider, bool added);
+  event V3ProvidersChanged(address provider, bool added);
   event FundSourceChanged(address indexed oldFundSource, address indexed newFundSource);
   event FundReflowed(address indexed token, uint256 amount);
   event ReflowBlacklistChanged(address indexed token, bool blacklisted);
@@ -99,6 +106,16 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     address indexed lpToken,
     address indexed collateralToken,
     uint256 lpAmount,
+    uint256 minToken0Amt,
+    uint256 minToken1Amt,
+    uint256 amount0,
+    uint256 amount1
+  );
+
+  event V3Liquidation(
+    bytes32 indexed id,
+    address indexed v3Provider,
+    uint256 shares,
     uint256 minToken0Amt,
     uint256 minToken1Amt,
     uint256 amount0,
@@ -413,7 +430,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
           address(0),
           address(0),
           "",
-          ""
+          "",
+          false
         )
       )
     );
@@ -459,7 +477,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
           address(0),
           address(0),
           "",
-          ""
+          "",
+          false
         )
       )
     );
@@ -516,7 +535,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
           address(0),
           address(0),
           "",
-          ""
+          "",
+          false
         )
       )
     );
@@ -580,7 +600,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
           address(0),
           address(0),
           "",
-          ""
+          "",
+          false
         )
       )
     );
@@ -652,7 +673,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
       token0Pair,
       token1Pair,
       swapToken0Data,
-      swapToken1Data
+      swapToken1Data,
+      false
     );
 
     IBrokerBase(broker).liquidate(params, borrower, seizedAssets, 0, abi.encode(callback));
@@ -662,6 +684,128 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     _reflow(params.loanToken);
     _reflow(ISmartProvider(smartProvider).token(0));
     _reflow(ISmartProvider(smartProvider).token(1));
+    return (seizedAssets, repaidAssets);
+  }
+
+  /// @dev liquidates a position with V3 share collateral and redeems the seized shares.
+  /// @param id The id of the market.
+  /// @param borrower The address of the borrower.
+  /// @param seizedAssets The amount of shares to seize.
+  /// @param repaidShares The amount of shares to repay.
+  /// @param minToken0Amt The minimum amount of token0 to redeem.
+  /// @param minToken1Amt The minimum amount of token1 to redeem.
+  /// @return The actual seized shares and repaid assets.
+  function liquidateV3Collateral(
+    bytes32 id,
+    address borrower,
+    uint256 seizedAssets,
+    uint256 repaidShares,
+    uint256 minToken0Amt,
+    uint256 minToken1Amt
+  ) external onlyRole(BOT) whenNotPaused nonReentrant returns (uint256, uint256) {
+    address broker = marketIdToBroker[id];
+    require(broker != address(0), NotWhitelisted());
+    require(_checkBrokerMarketId(broker, id), BrokerMarketIdMismatch());
+    MarketParams memory params = IMoolah(MOOLAH).idToMarketParams(Id.wrap(id));
+    address v3Provider = params.collateralToken;
+    require(v3Providers[v3Provider], NotWhitelisted());
+
+    uint256 collBalanceBefore = IERC20(v3Provider).balanceOf(address(this));
+    IBrokerBase(broker).liquidate(
+      params,
+      borrower,
+      seizedAssets,
+      repaidShares,
+      abi.encode(
+        MoolahLiquidateData(
+          v3Provider,
+          params.loanToken,
+          seizedAssets,
+          address(0),
+          "",
+          false,
+          false,
+          address(0),
+          0,
+          0,
+          address(0),
+          address(0),
+          "",
+          "",
+          false
+        )
+      )
+    );
+    uint256 collAmount = IERC20(v3Provider).balanceOf(address(this)) - collBalanceBefore;
+    uint256 repaidAssets = _lastRepaidAssets;
+    _lastRepaidAssets = 0;
+    require(collAmount > 0, "No collateral seized");
+
+    (uint256 amount0, uint256 amount1) = IV3Provider(v3Provider).redeemShares(
+      collAmount,
+      minToken0Amt,
+      minToken1Amt,
+      address(this)
+    );
+
+    emit V3Liquidation(id, v3Provider, collAmount, minToken0Amt, minToken1Amt, amount0, amount1);
+    _reflowV3Legs(params.loanToken, v3Provider);
+    return (collAmount, repaidAssets);
+  }
+
+  /// @dev flash liquidates a position with V3 share collateral: redeems the seized shares in the
+  ///      callback and swaps the legs to the loan token.
+  /// @param id The id of the market.
+  /// @param borrower The address of the borrower.
+  /// @param seizedAssets The amount of shares to seize.
+  /// @param token0Pair The pair for token0; address(0) to skip the swap.
+  /// @param token1Pair The pair for token1; address(0) to skip the swap.
+  /// @param swapToken0Data The swap data for token0 swapping to loan token.
+  /// @param swapToken1Data The swap data for token1 swapping to loan token.
+  /// @param minToken0Amt The minimum amount of token0 to redeem; also the msg.value of a native-leg swap.
+  /// @param minToken1Amt The minimum amount of token1 to redeem; also the msg.value of a native-leg swap.
+  /// @return The seized shares and repaid assets.
+  function flashLiquidateV3Collateral(
+    bytes32 id,
+    address borrower,
+    uint256 seizedAssets,
+    address token0Pair,
+    address token1Pair,
+    bytes calldata swapToken0Data,
+    bytes calldata swapToken1Data,
+    uint256 minToken0Amt,
+    uint256 minToken1Amt
+  ) external onlyRole(BOT) whenNotPaused nonReentrant returns (uint256, uint256) {
+    address broker = marketIdToBroker[id];
+    require(broker != address(0), NotWhitelisted());
+    require(_checkBrokerMarketId(broker, id), BrokerMarketIdMismatch());
+    require(token0Pair == address(0) || pairWhitelist[token0Pair], NotWhitelisted());
+    require(token1Pair == address(0) || pairWhitelist[token1Pair], NotWhitelisted());
+    MarketParams memory params = IMoolah(MOOLAH).idToMarketParams(Id.wrap(id));
+    require(v3Providers[params.collateralToken], NotWhitelisted());
+
+    MoolahLiquidateData memory callback = MoolahLiquidateData(
+      params.collateralToken,
+      params.loanToken,
+      seizedAssets,
+      address(0),
+      "",
+      false,
+      false,
+      params.collateralToken,
+      minToken0Amt,
+      minToken1Amt,
+      token0Pair,
+      token1Pair,
+      swapToken0Data,
+      swapToken1Data,
+      true
+    );
+
+    IBrokerBase(broker).liquidate(params, borrower, seizedAssets, 0, abi.encode(callback));
+    uint256 repaidAssets = _lastRepaidAssets;
+    _lastRepaidAssets = 0;
+    _reflowV3Legs(params.loanToken, params.collateralToken);
     return (seizedAssets, repaidAssets);
   }
 
@@ -716,6 +860,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
       if (out < repaidAssets) revert NoProfit();
       if (token0 != BNB_ADDRESS) SafeTransferLib.safeApprove(token0, arb.token0Pair, 0);
       if (token1 != BNB_ADDRESS) SafeTransferLib.safeApprove(token1, arb.token1Pair, 0);
+    } else if (arb.swapV3Collateral) {
+      _swapV3Collateral(id, arb, repaidAssets);
     } else if (_keeper != address(0)) {
       // self-funded path: the caller of keeperLiquidate pays the whole amount. Neither the local
       // balance nor the vault is used; revert if less than repaidAssets arrives (fee-on-transfer).
@@ -777,11 +923,116 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     }
   }
 
-  /// @dev Whether a collateral token is a smart-collateral LP. Reads reflowBlacklist instead of
-  ///      probing the token: a probe burns 63/64 of the gas on tokens whose fallback writes state
-  ///      (e.g. WBNB).
+  /// @dev redeems V3 shares held by this contract.
+  /// @param v3Provider The address of the V3Provider.
+  /// @param shares The amount of shares to redeem.
+  /// @param minToken0Amt The minimum amount of token0 to receive.
+  /// @param minToken1Amt The minimum amount of token1 to receive.
+  /// @return The amount of token0 and token1 redeemed.
+  function redeemV3Shares(
+    address v3Provider,
+    uint256 shares,
+    uint256 minToken0Amt,
+    uint256 minToken1Amt
+  ) external onlyRole(BOT) whenNotPaused nonReentrant returns (uint256, uint256) {
+    require(v3Providers[v3Provider], NotWhitelisted());
+    (uint256 amount0, uint256 amount1) = IV3Provider(v3Provider).redeemShares(
+      shares,
+      minToken0Amt,
+      minToken1Amt,
+      address(this)
+    );
+    _reflowV3Legs(address(0), v3Provider);
+    return (amount0, amount1);
+  }
+
+  /// @dev sets the V3 providers. Listing also reflow-blacklists the share. Delisting is a kill switch:
+  ///      it only closes the V3 entry points, so the share's markets cannot be liquidated here until
+  ///      it is listed again. The share stays in reflowBlacklist (clear it with setReflowBlacklist),
+  ///      so the plain entry points keep rejecting its markets.
+  /// @param providers The array of V3Providers.
+  /// @param status The status of the providers.
+  function batchSetV3Providers(address[] calldata providers, bool status) external onlyRole(MANAGER) {
+    for (uint256 i = 0; i < providers.length; i++) {
+      address provider = providers[i];
+      require(provider != address(0), ZERO_ADDRESS);
+      v3Providers[provider] = status;
+      emit V3ProvidersChanged(provider, status);
+      if (status && !reflowBlacklist[provider]) {
+        reflowBlacklist[provider] = true;
+        emit ReflowBlacklistChanged(provider, true);
+      }
+    }
+  }
+
+  /// @dev Flash callback for V3 share collateral: redeem the seized shares, then swap each leg to the
+  ///      loan token. The provider pays its wrapped-native leg as the native coin.
+  function _swapV3Collateral(bytes32 id, MoolahLiquidateData memory arb, uint256 repaidAssets) private {
+    address v3Provider = arb.smartProvider;
+    address token0 = IV3Provider(v3Provider).TOKEN0();
+    address token1 = IV3Provider(v3Provider).TOKEN1();
+    address wrappedNative = IV3Provider(v3Provider).WRAPPED_NATIVE();
+
+    uint256 before = SafeTransferLib.balanceOf(arb.loanToken, address(this));
+    if (arb.loanToken == wrappedNative) before += address(this).balance;
+
+    (uint256 amount0, uint256 amount1) = IV3Provider(v3Provider).redeemShares(
+      arb.seized,
+      arb.minToken0Amt,
+      arb.minToken1Amt,
+      address(this)
+    );
+    emit V3Liquidation(id, v3Provider, arb.seized, arb.minToken0Amt, arb.minToken1Amt, amount0, amount1);
+
+    if (arb.token0Pair != address(0) && amount0 > 0 && token0 != arb.loanToken) {
+      _swapV3Leg(token0 == wrappedNative, arb.token0Pair, token0, amount0, arb.minToken0Amt, arb.swapToken0Data);
+    }
+    if (arb.token1Pair != address(0) && amount1 > 0 && token1 != arb.loanToken) {
+      _swapV3Leg(token1 == wrappedNative, arb.token1Pair, token1, amount1, arb.minToken1Amt, arb.swapToken1Data);
+    }
+
+    // a wrapped-native loan leg arrives as native: wrap it so the broker can pull it
+    if (arb.loanToken == wrappedNative && address(this).balance > 0) {
+      IWBNB(wrappedNative).deposit{ value: address(this).balance }();
+    }
+
+    uint256 out = SafeTransferLib.balanceOf(arb.loanToken, address(this)) - before;
+    if (out < repaidAssets) revert NoProfit();
+  }
+
+  /// @dev A native leg is sold with msg.value = `nativeValue` (the amount swapData was built for).
+  function _swapV3Leg(
+    bool isNativeLeg,
+    address pair,
+    address token,
+    uint256 amount,
+    uint256 nativeValue,
+    bytes memory swapData
+  ) private {
+    if (isNativeLeg) {
+      (bool success, ) = pair.call{ value: nativeValue }(swapData);
+      require(success, SwapFailed());
+    } else {
+      SafeTransferLib.safeApprove(token, pair, amount);
+      (bool success, ) = pair.call(swapData);
+      require(success, SwapFailed());
+      SafeTransferLib.safeApprove(token, pair, 0);
+    }
+  }
+
+  /// @dev Reflow the loan token (if any), both V3 legs and native to the vault.
+  function _reflowV3Legs(address loanToken, address v3Provider) private {
+    if (loanToken != address(0)) _reflow(loanToken);
+    _reflow(IV3Provider(v3Provider).TOKEN0());
+    _reflow(IV3Provider(v3Provider).TOKEN1());
+    _reflow(BNB_ADDRESS);
+  }
+
+  /// @dev Whether a collateral token is a smart-collateral LP or a V3 share. Reads the whitelists
+  ///      instead of probing the token: a probe burns 63/64 of the gas on tokens whose fallback writes
+  ///      state (e.g. WBNB).
   function _isSmartCollateral(address collateralToken) internal view returns (bool) {
-    return reflowBlacklist[collateralToken];
+    return reflowBlacklist[collateralToken] || v3Providers[collateralToken];
   }
 
   /// @dev Reflow (push) the full balance of `token` to the vault. No-op when fundSource is unset or
@@ -791,7 +1042,7 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     if (_fundSource == address(0)) return;
     // Never push blacklisted tokens (smart-collateral LP) to the vault — it cannot sell them. They
     // stay here as a process holding, recoverable via redeemSmartCollateral.
-    if (reflowBlacklist[token]) return;
+    if (reflowBlacklist[token] || v3Providers[token]) return;
     if (token == BNB_ADDRESS) {
       uint256 bal = address(this).balance;
       if (bal > 0) {

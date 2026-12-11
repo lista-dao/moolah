@@ -5,6 +5,7 @@ import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgrade
 import { PausableUpgradeable } from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import { MarketParams, Id, IMoolah } from "moolah/interfaces/IMoolah.sol";
 import { MarketParamsLib } from "moolah/libraries/MarketParamsLib.sol";
+import { WAD } from "moolah/libraries/MathLib.sol";
 import { ILiquidator } from "liquidator/ILiquidator.sol";
 import { IListaRevenueDistributor } from "moolah/interfaces/IListaRevenueDistributor.sol";
 import { IBuyBack } from "moolah/interfaces/IBuyBack.sol";
@@ -58,6 +59,8 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
 
   bytes32 public constant OPERATOR = keccak256("OPERATOR");
   bytes32 public constant PAUSER = keccak256("PAUSER");
+  /// @dev Unpauses. Not granted in initialize: DEFAULT_ADMIN grants it.
+  bytes32 public constant MANAGER = keccak256("MANAGER");
 
   // V3 errors are raised by V3MarketLib; declared here so they decode against the factory ABI
   error V3LiquidatorNotSet();
@@ -67,6 +70,9 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   error V3DepositUnguarded();
   error InvalidLiquidator();
   error V3ShareMarket();
+  /// @dev A 100% LLTV market has no liquidation incentive; the factory never creates one, even if
+  ///      Moolah has the LLTV enabled.
+  error InvalidLltv();
 
   event BrokerMarketDeployed(FixedTermMarketParams fixedTermMarketParams, Id marketId, address broker);
   event CommonMarketDeployed(MarketParams marketParams, Id marketId);
@@ -206,7 +212,9 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   }
 
   /**
-   * @dev Creates new fixed term markets with the given parameters and configures the related contracts
+   * @dev Creates new fixed term markets with the given parameters and configures the related contracts.
+   *      A market whose broker prices with the collateral's V3ProviderOracle is wired as a V3 share
+   *      market.
    * @param params An array of FixedTermMarketParams for the markets to be created
    */
   function batchCreateFixedTermMarkets(
@@ -229,6 +237,7 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
     bool liquidatorSmartProvider,
     bool stockCollateral
   ) private whenNotPaused {
+    require(param.lltv < WAD, InvalidLltv());
     require(v3OracleOf[param.collateralToken] == address(0), V3ShareMarket());
     Id id = param.id();
     // moolah create market
@@ -285,10 +294,13 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   }
 
   function _createFixedTermMarket(FixedTermMarketParams memory param) private whenNotPaused returns (Id) {
+    require(param.lltv < WAD, InvalidLltv());
     IBroker broker = IBroker(param.broker);
     require(param.broker != address(0), "Zero broker address");
     require(address(rateCalculator) != address(0), "RateCalculator not set");
     require(address(brokerLiquidator) != address(0), "BrokerLiquidator not set");
+    // a V3 share is wired by the library; any other collateral is left untouched
+    bool v3Share = V3MarketLib.wireV3FixedTerm(v3OracleOf, _v3Deps(), param.collateralToken, param.broker);
 
     // moolah create market
     MarketParams memory marketParam = MarketParams({
@@ -300,6 +312,10 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
     });
     moolah.createMarket(marketParam);
     Id id = marketParam.id();
+    // the share is its own provider
+    if (v3Share) {
+      moolah.setProvider(id, param.collateralToken, true);
+    }
 
     // moolah set liquidation whitelist
     Id[] memory ids = new Id[](1);
@@ -334,9 +350,12 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
     // rate calculator register broker
     rateCalculator.registerBroker(param.broker, param.ratePerSecond, param.maxRatePerSecond);
 
-    // token whitelist across the liquidation suite (Liquidator / BrokerLiquidator / LiquidationVault)
+    // token whitelist across the liquidation suite (Liquidator / BrokerLiquidator / LiquidationVault);
+    // a V3 share is never whitelisted, only its legs
     _whitelistToken(param.loanToken, true);
-    _whitelistToken(param.collateralToken, true);
+    if (!v3Share) {
+      _whitelistToken(param.collateralToken, true);
+    }
 
     // broker liquidator set market whitelist
     brokerLiquidator.setMarketToBroker(Id.unwrap(id), param.broker, true);
@@ -365,14 +384,7 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
    */
   function batchCreateV3Markets(V3MarketParams[] calldata markets) external onlyRole(OPERATOR) whenNotPaused {
     require(markets.length > 0, "empty market params");
-    V3MarketLib.Deps memory d = V3MarketLib.Deps({
-      moolah: moolah,
-      liquidator: address(liquidator),
-      publicLiquidator: address(publicLiquidator),
-      brokerLiquidator: address(brokerLiquidator),
-      liquidationVault: liquidationVault,
-      v3Liquidator: v3Liquidator
-    });
+    V3MarketLib.Deps memory d = _v3Deps();
     for (uint256 i = 0; i < markets.length; i++) {
       Id id = V3MarketLib.createV3Market(v3OracleOf, d, markets[i]);
       MarketParams calldata param = markets[i].params;
@@ -387,6 +399,18 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
       }
       emit CommonMarketDeployed(param, id);
     }
+  }
+
+  function _v3Deps() private view returns (V3MarketLib.Deps memory) {
+    return
+      V3MarketLib.Deps({
+        moolah: moolah,
+        liquidator: address(liquidator),
+        publicLiquidator: address(publicLiquidator),
+        brokerLiquidator: address(brokerLiquidator),
+        liquidationVault: liquidationVault,
+        v3Liquidator: v3Liquidator
+      });
   }
 
   /// @dev Revenue distributor / buyback / auto-buyback whitelists for the loan token.
@@ -510,12 +534,12 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   }
 
   /**
-   * @dev Re-pin a registered share's oracle for its future markets; existing markets keep theirs.
+   * @dev Pin a share's oracle for its future markets; existing markets keep theirs. Also registers a
+   *      share whose markets predate the factory's V3 support, so the V3 share guards cover it.
    * @param share The V3 share
-   * @param oracle Its new V3ProviderOracle
+   * @param oracle Its V3ProviderOracle
    */
   function setV3Oracle(address share, address oracle) external onlyRole(DEFAULT_ADMIN_ROLE) {
-    require(v3OracleOf[share] != address(0), InvalidV3Share());
     V3MarketLib.validate(address(moolah), share, oracle);
     v3OracleOf[share] = oracle;
     emit V3ProviderRegistered(share, oracle);
@@ -531,7 +555,7 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   /**
    * @dev unpause contract
    */
-  function unpause() external onlyRole(OPERATOR) {
+  function unpause() external onlyRole(MANAGER) {
     _unpause();
   }
 

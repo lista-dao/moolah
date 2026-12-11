@@ -190,6 +190,7 @@ contract V3Liquidator is
     _grantRole(DEFAULT_ADMIN_ROLE, admin);
     _grantRole(MANAGER, manager);
     _grantRole(BOT, bot);
+    _setRoleAdmin(BOT, MANAGER);
 
     // Optional fund pool at deploy time (0 = legacy pre-funded behavior). The setFundSource registration
     // check can't run here — the vault registers this liquidator only after the proxy exists — so only
@@ -199,6 +200,12 @@ contract V3Liquidator is
       fundSource = _fundSource;
       emit FundSourceChanged(address(0), _fundSource);
     }
+  }
+
+  /// @dev Post-upgrade step for a live proxy: MANAGER, not DEFAULT_ADMIN, rotates the BOT key. New
+  ///      deployments set this in initialize; call via upgradeToAndCall for existing ones.
+  function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    _setRoleAdmin(BOT, MANAGER);
   }
 
   receive() external payable {}
@@ -319,6 +326,8 @@ contract V3Liquidator is
   ) external nonReentrant whenNotPaused onlyRole(BOT) {
     require(marketWhitelist[id], NotWhitelisted());
     IMoolah.MarketParams memory params = IMoolah(MOOLAH).idToMarketParams(id);
+    // seized shares stay here until redeemV3Shares, which requires the same listing
+    require(v3Providers[params.collateralToken], NotWhitelisted());
 
     // Non-redeeming callback: lets the shared pool (if set) fund the repayment; the callback approves
     // the exact repaidAssets. With fundSource == 0 this is the legacy pre-funded path — the contract
