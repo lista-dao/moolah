@@ -200,6 +200,56 @@ contract LockBufferLossTest is IntegrationTest {
     assertApproxEqAbs(vault.convertToAssets(vault.balanceOf(ONBEHALF)), DEPOSIT, DUST, "existing holder value");
   }
 
+  function testExitAfterAbsorbedLossIsPaidAtCheckpointedValue() public {
+    uint256 loss = 60 ether;
+
+    _flush(lossMarket, FLUSH);
+    _realizeBadDebt(loss);
+
+    uint256 halfShares = vault.balanceOf(ONBEHALF) / 2;
+    vm.prank(ONBEHALF);
+    uint256 received = vault.redeem(halfShares, RECEIVER, ONBEHALF);
+
+    // The subtract-only formula paid (DEPOSIT - loss) / 2 here.
+    assertApproxEqAbs(received, DEPOSIT / 2, DUST, "exit value");
+    assertEq(loanToken.balanceOf(RECEIVER), received, "received");
+    assertApproxEqAbs(vault.totalAssets(), DEPOSIT / 2, DUST, "reported value after exit");
+    _assertWithinBounds("after exit");
+
+    // The holder who stays collects all the interest that survived the loss.
+    skip(DURATION);
+
+    uint256 stayerValue = vault.convertToAssets(vault.balanceOf(ONBEHALF));
+    assertApproxEqAbs(stayerValue, DEPOSIT / 2 + FLUSH - loss, DUST, "stayer value");
+  }
+
+  function testExitOrderDoesNotMatterAfterAbsorbedLoss() public {
+    uint256 loss = 60 ether;
+
+    uint256 secondShares = _depositAs(LATECOMER, DEPOSIT);
+    uint256 firstShares = vault.balanceOf(ONBEHALF);
+
+    _flush(lossMarket, FLUSH);
+    _realizeBadDebt(loss);
+
+    uint256 realBeforeExits = _real();
+
+    vm.prank(ONBEHALF);
+    uint256 firstOut = vault.redeem(firstShares, ONBEHALF, ONBEHALF);
+    _assertWithinBounds("after first exit");
+
+    vm.prank(LATECOMER);
+    uint256 secondOut = vault.redeem(secondShares, LATECOMER, LATECOMER);
+
+    assertApproxEqAbs(firstOut, DEPOSIT, DUST, "first exit");
+    assertApproxEqAbs(secondOut, firstOut, DUST, "second exit gets the same price");
+    assertLe(firstOut + secondOut, realBeforeExits, "never pays out more than the real position");
+
+    // Only the surviving hidden interest is left behind.
+    assertEq(vault.totalSupply(), 0, "totalSupply");
+    assertApproxEqAbs(_real(), FLUSH - loss, DUST, "left in the vault");
+  }
+
   function testPerformanceFeeOnlyOnSurvivingInterest() public {
     uint256 loss = 60 ether;
     _setFee(PERFORMANCE_FEE);
