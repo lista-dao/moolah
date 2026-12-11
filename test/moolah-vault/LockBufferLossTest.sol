@@ -307,8 +307,9 @@ contract LockBufferLossTest is IntegrationTest {
   }
 
   function testFirstDepositUnaffectedByGuard() public {
+    uint256 allShares = vault.balanceOf(ONBEHALF);
     vm.prank(ONBEHALF);
-    vault.redeem(vault.balanceOf(ONBEHALF), ONBEHALF, ONBEHALF);
+    vault.redeem(allShares, ONBEHALF, ONBEHALF);
 
     assertEq(vault.totalSupply(), 0, "totalSupply");
     assertEq(vault.totalAssets(), 0, "totalAssets");
