@@ -161,12 +161,14 @@ contract InterestRateModel is UUPSUpgradeable, AccessControlEnumerableUpgradeabl
 
     uint256 _cap = rateCap[id] != 0 ? rateCap[id] : ConstantsLib.DEFAULT_RATE_CAP;
     if (_cap < minCap) _cap = minCap;
+    if (_cap > ConstantsLib.MAX_RATE_CAP) _cap = ConstantsLib.MAX_RATE_CAP;
     // Safe "unchecked" cast because avgRateAtTarget >= 0.
     uint256 avgRate = uint256(_curve(avgRateAtTarget, err));
     if (avgRate > _cap) avgRate = _cap;
 
     // Adjust rate to make sure the rate >= floor
     uint256 floor = rateFloor[id];
+    if (floor > _cap) floor = _cap;
     if (avgRate < floor) avgRate = floor;
 
     // if (floor*4)>(cap/4), rateAtTarget will be set to cap / 4
@@ -198,10 +200,13 @@ contract InterestRateModel is UUPSUpgradeable, AccessControlEnumerableUpgradeabl
       );
   }
 
-  /// @dev Updates the borrow rate cap for a market. The new cap must be >= minCap.
+  /// @dev Updates the borrow rate cap for a market. The new cap must be in [minCap, MAX_RATE_CAP].
   function updateRateCap(Id id, uint256 newRateCap) external onlyRole(BOT) {
     uint256 oldCap = rateCap[id];
-    require(newRateCap >= minCap && newRateCap != oldCap, "invalid rate cap");
+    require(
+      newRateCap >= minCap && newRateCap != oldCap && newRateCap <= ConstantsLib.MAX_RATE_CAP,
+      "invalid rate cap"
+    );
     require(rateFloor[id] <= newRateCap, "invalid new cap vs floor");
 
     // settle interest accrued under the old cap before it changes
@@ -220,6 +225,7 @@ contract InterestRateModel is UUPSUpgradeable, AccessControlEnumerableUpgradeabl
     // rate floor must be <= rate cap
     uint256 _cap = rateCap[id] != 0 ? rateCap[id] : ConstantsLib.DEFAULT_RATE_CAP;
     if (_cap < minCap) _cap = minCap;
+    if (_cap > ConstantsLib.MAX_RATE_CAP) _cap = ConstantsLib.MAX_RATE_CAP;
     require(newRateFloor <= _cap, "invalid rate floor vs cap");
 
     // settle interest accrued under the old floor before it changes
