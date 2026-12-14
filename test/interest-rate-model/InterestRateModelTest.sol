@@ -465,9 +465,9 @@ contract InterestRateModelTest is Test {
     assertLe(ConstantsLib.INITIAL_RATE_AT_TARGET, ConstantsLib.MAX_RATE_AT_TARGET, "initialRateAtTarget too large");
     assertEq(ConstantsLib.DEFAULT_RATE_CAP, uint256(0.3 ether) / 365 days, "default cap should be 30%");
     assertEq(
-      ConstantsLib.MAX_RATE_CAP,
-      uint256(ConstantsLib.MAX_RATE_AT_TARGET.wMulToZero(ConstantsLib.CURVE_STEEPNESS)),
-      "max rate cap should match curve max (800%)"
+      ConstantsLib.MAX_RATE_CAP / 4,
+      uint256(ConstantsLib.MAX_RATE_AT_TARGET),
+      "max cap should preserve the maximum rate at target"
     );
     assertLe(ConstantsLib.DEFAULT_RATE_CAP, ConstantsLib.MAX_RATE_CAP, "default cap exceeds max cap");
   }
@@ -583,8 +583,12 @@ contract InterestRateModelTest is Test {
     market.totalBorrowAssets = 10 ether;
 
     vm.startPrank(makeAddr("bot"));
-    irm.updateRateCap(id, ConstantsLib.MAX_RATE_CAP);
-    assertEq(irm.rateCap(id), ConstantsLib.MAX_RATE_CAP);
+    uint256 operationalCap = 253_678_335_870; // 800% APR in wei/s
+    irm.updateRateCap(id, operationalCap);
+    assertEq(irm.rateCap(id), operationalCap);
+
+    vm.expectRevert(bytes("invalid rate cap"));
+    irm.updateRateCap(id, operationalCap + 1);
 
     vm.expectRevert(bytes("invalid rate floor vs cap"));
     irm.updateRateFloor(id, ConstantsLib.MAX_RATE_CAP + 1);

@@ -33,6 +33,6 @@ library ConstantsLib {
   /// @dev Default borrow rate cap = 30% (scaled by WAD).
   uint256 public constant DEFAULT_RATE_CAP = uint256(0.3 ether) / 365 days;
 
-  /// @dev Maximum borrow rate cap = 800% (scaled by WAD), matching MAX_RATE_AT_TARGET * CURVE_STEEPNESS.
-  uint256 public constant MAX_RATE_CAP = (uint256(MAX_RATE_AT_TARGET) * uint256(CURVE_STEEPNESS)) / 1 ether;
+  /// @dev Convert the full 800% APR to a per-second rate before rounding, as in FixedRateIrm.
+  uint256 public constant MAX_RATE_CAP = uint256(8.0 ether) / 365 days;
 }
