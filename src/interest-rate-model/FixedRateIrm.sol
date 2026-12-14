@@ -181,10 +181,12 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
   }
 
   /// @inheritdoc IIrm
-  /// @dev Reverts on not set rate, so the rate has to be set before the market creation.
+  /// @dev An unset rate defaults to zero before applying the cap and floor. A negative stored rate reverts.
   function borrowRate(MarketParams memory marketParams, Market memory market) external view returns (uint256) {
     return borrowRateView(marketParams, market);
   }
 
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}
+  function _authorizeUpgrade(address newImplementation) internal view override onlyRole(DEFAULT_ADMIN_ROLE) {
+    require(IFixedRateIrm(newImplementation).MOOLAH() == MOOLAH, ErrorsLib.MoolahMismatch());
+  }
 }
