@@ -135,6 +135,7 @@ abstract contract V3Provider is
   error InsufficientShares();
   error OnlyMoolah();
   error OnlyMoolahOrBroker();
+  error ImmutableMismatch();
   error NotWhitelisted();
   error StandardEntryDisabled();
   error BnbTransferFailed();
@@ -782,5 +783,8 @@ abstract contract V3Provider is
     }
   }
 
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}
+  /// @dev A new implementation must keep this vault's Moolah and adapter.
+  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {
+    V3ProviderLib.requireSameImmutables(newImplementation);
+  }
 }

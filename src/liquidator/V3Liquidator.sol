@@ -46,6 +46,7 @@ contract V3Liquidator is
   error NotAuthorized();
   error InvalidFundSource();
   error ReceiverNotSelf();
+  error ImmutableMismatch();
 
   /* ──────────────────────────── constants ─────────────────────────── */
 
@@ -700,5 +701,8 @@ contract V3Liquidator is
     if (spender != address(0) && spender != pair) require(pairWhitelist[spender], NotWhitelisted());
   }
 
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}
+  /// @dev A new implementation must keep this proxy's Moolah.
+  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {
+    require(V3Liquidator(payable(newImplementation)).MOOLAH() == MOOLAH, ImmutableMismatch());
+  }
 }

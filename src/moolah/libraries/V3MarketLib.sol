@@ -37,6 +37,29 @@ interface IFunded {
   function fundSource() external view returns (address);
 }
 
+/// @dev The factory's constructor-set dependencies.
+interface IFactoryImmutables {
+  function moolah() external view returns (address);
+
+  function liquidator() external view returns (address);
+
+  function revenueDistributor() external view returns (address);
+
+  function buyBack() external view returns (address);
+
+  function autoBuyBack() external view returns (address);
+
+  function publicLiquidator() external view returns (address);
+
+  function WBNB() external view returns (address);
+
+  function sliBNB() external view returns (address);
+
+  function BNBProvider() external view returns (address);
+
+  function slisBNBProvider() external view returns (address);
+}
+
 /**
  * @title V3MarketLib
  * @notice MarketFactory's V3 LP share market wiring, kept out of the factory for EIP-170. Linked and
@@ -65,6 +88,7 @@ library V3MarketLib {
   error V3ShareMarket();
   error InvalidLltv();
   error InvalidBrokerLiquidator();
+  error ImmutableMismatch();
 
   event V3ProviderRegistered(address indexed share, address indexed oracle);
 
@@ -169,6 +193,26 @@ library V3MarketLib {
       _whitelistBrokerLeg(brokerLiq, d.liquidationVault, BNB_ADDRESS);
     }
     return true;
+  }
+
+  /// @dev An upgrade must keep every immutable of the factory. address(this) is the factory proxy,
+  ///      still on its current implementation.
+  function requireSameImmutables(address newImplementation) external view {
+    IFactoryImmutables current = IFactoryImmutables(address(this));
+    IFactoryImmutables next = IFactoryImmutables(newImplementation);
+    require(
+      next.moolah() == current.moolah() &&
+        next.liquidator() == current.liquidator() &&
+        next.revenueDistributor() == current.revenueDistributor() &&
+        next.buyBack() == current.buyBack() &&
+        next.autoBuyBack() == current.autoBuyBack() &&
+        next.publicLiquidator() == current.publicLiquidator() &&
+        next.WBNB() == current.WBNB() &&
+        next.sliBNB() == current.sliBNB() &&
+        next.BNBProvider() == current.BNBProvider() &&
+        next.slisBNBProvider() == current.slisBNBProvider(),
+      ImmutableMismatch()
+    );
   }
 
   /// @dev Bind share, adapter and oracle. Any oracle proxy can claim a share, so the oracle

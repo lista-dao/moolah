@@ -35,6 +35,7 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   error Reentrancy();
   error ExceedMaxRepaid();
   error InsufficientRepayment();
+  error ImmutableMismatch();
 
   address public immutable MOOLAH;
   mapping(address => bool) public tokenWhitelist;
@@ -1070,7 +1071,10 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     }
   }
 
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}
+  /// @dev A new implementation must keep this proxy's Moolah.
+  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {
+    require(BrokerLiquidator(payable(newImplementation)).MOOLAH() == MOOLAH, ImmutableMismatch());
+  }
 
   /// @dev allows the contract to receive native BNB, e.g. when redeeming slisBNB/BNB LP.
   receive() external payable {}

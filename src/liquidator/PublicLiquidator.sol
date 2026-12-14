@@ -38,6 +38,7 @@ contract PublicLiquidator is
   error WhitelistSameStatus();
   error NotWhitelisted();
   error SwapFailed();
+  error ImmutableMismatch();
 
   address public immutable MOOLAH;
   mapping(bytes32 => bool) public marketWhitelist;
@@ -664,7 +665,10 @@ contract PublicLiquidator is
     return _token == BNB_ADDRESS ? address(this).balance : _token.balanceOf(address(this));
   }
 
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}
+  /// @dev A new implementation must keep this proxy's Moolah.
+  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {
+    require(PublicLiquidator(payable(newImplementation)).MOOLAH() == MOOLAH, ImmutableMismatch());
+  }
 
   /// @dev to accept native tokens from stableswap pools
   receive() external payable {}

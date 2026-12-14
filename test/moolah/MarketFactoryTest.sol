@@ -1668,4 +1668,34 @@ contract MarketFactoryTest is Test {
     vm.stopPrank();
     assertEq(address(marketFactory.v3Liquidator()), valid);
   }
+
+  /// @dev An upgrade must keep every immutable of the factory.
+  function testUpgrade_requiresSameImmutables() public {
+    address other = _newFactoryImpl(address(new MockProvider(address(slisBNB))));
+    vm.prank(admin);
+    vm.expectRevert(MarketFactory.ImmutableMismatch.selector);
+    marketFactory.upgradeToAndCall(other, "");
+
+    address same = _newFactoryImpl(address(slisBNBProvider));
+    vm.prank(admin);
+    marketFactory.upgradeToAndCall(same, "");
+  }
+
+  function _newFactoryImpl(address _slisBNBProvider) private returns (address) {
+    return
+      address(
+        new MarketFactory(
+          address(moolah),
+          address(liquidator),
+          address(publicLiquidator),
+          address(listaRevenueDistributor),
+          address(buyBack),
+          address(listaAutoBuyBack),
+          address(WBNB),
+          address(slisBNB),
+          address(bnbProvider),
+          _slisBNBProvider
+        )
+      );
+  }
 }

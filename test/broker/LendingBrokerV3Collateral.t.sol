@@ -166,6 +166,20 @@ contract LendingBrokerV3CollateralTest is Test {
     vm.stopPrank();
   }
 
+  /* ─────────────────────────── upgrade ────────────────────────── */
+
+  /// @dev An upgrade must keep the vault's Moolah and adapter.
+  function test_upgradeKeepsImmutables() public {
+    address other = address(new StableV3Provider(makeAddr("otherMoolah"), address(adapter)));
+    vm.prank(admin);
+    vm.expectRevert(V3Provider.ImmutableMismatch.selector);
+    provider.upgradeToAndCall(other, "");
+
+    address same = address(new StableV3Provider(MOOLAH_PROXY, address(adapter)));
+    vm.prank(admin);
+    provider.upgradeToAndCall(same, "");
+  }
+
   /* ─────────────────────── share transfers ────────────────────── */
 
   /// @dev Besides Moolah, only the broker Moolah registered on a market of this share moves shares.
