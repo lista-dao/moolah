@@ -206,7 +206,7 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
 
   /// @dev Adds/removes a smart-collateral LP token. Listed tokens are never pushed to the vault (they
   ///      remain here to be redeemed via redeemSmartCollateral) and their markets are rejected by
-  ///      liquidate / keeperLiquidate / setMarketKeeper.
+  ///      liquidate / flashLiquidate / keeperLiquidate / setMarketKeeper.
   function setReflowBlacklist(address token, bool status) external onlyRole(MANAGER) {
     require(token != address(0), ZERO_ADDRESS);
     reflowBlacklist[token] = status;
@@ -409,6 +409,7 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     require(_checkBrokerMarketId(broker, id), BrokerMarketIdMismatch());
     require(pairWhitelist[pair], NotWhitelisted());
     MarketParams memory params = IMoolah(MOOLAH).idToMarketParams(Id.wrap(id));
+    require(!_isSmartCollateral(params.collateralToken), SmartCollateralMustUseDedicatedFunction());
     IBrokerBase(broker).liquidate(
       params,
       borrower,
@@ -969,6 +970,17 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   ///      loan token. The provider pays its wrapped-native leg as the native coin.
   function _swapV3Collateral(bytes32 id, MoolahLiquidateData memory arb, uint256 repaidAssets) private {
     address v3Provider = arb.smartProvider;
+    // nothing is taken on the broker's word: the provider and loan token are its market's, the pairs
+    // are whitelisted
+    MarketParams memory params = IMoolah(MOOLAH).idToMarketParams(Id.wrap(id));
+    require(
+      v3Providers[v3Provider] &&
+        v3Provider == params.collateralToken &&
+        arb.loanToken == params.loanToken &&
+        (arb.token0Pair == address(0) || pairWhitelist[arb.token0Pair]) &&
+        (arb.token1Pair == address(0) || pairWhitelist[arb.token1Pair]),
+      NotWhitelisted()
+    );
     address token0 = IV3Provider(v3Provider).TOKEN0();
     address token1 = IV3Provider(v3Provider).TOKEN1();
     address wrappedNative = IV3Provider(v3Provider).WRAPPED_NATIVE();

@@ -73,6 +73,7 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   /// @dev A 100% LLTV market has no liquidation incentive; the factory never creates one, even if
   ///      Moolah has the LLTV enabled.
   error InvalidLltv();
+  error InvalidBrokerLiquidator();
 
   event BrokerMarketDeployed(FixedTermMarketParams fixedTermMarketParams, Id marketId, address broker);
   event CommonMarketDeployed(MarketParams marketParams, Id marketId);

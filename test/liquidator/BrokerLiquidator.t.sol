@@ -239,6 +239,59 @@ contract BrokerLiquidatorTest is BaseTest {
     assertFalse(brokerLiquidator.reflowBlacklist(providers[0]));
   }
 
+  /// @dev The plain flash entry rejects a V3 share market up front, like liquidate.
+  function testFlashLiquidateRevertsForV3Collateral() public {
+    MockBrokerForLiquidation mockBroker = new MockBrokerForLiquidation(marketParams.id());
+    bytes32 id = _registerMarket(marketParams, address(mockBroker));
+    address pair = makeAddr("pair");
+    address[] memory providers = new address[](1);
+    providers[0] = marketParams.collateralToken;
+    vm.startPrank(MANAGER_ADDR);
+    brokerLiquidator.setPairWhitelist(pair, true);
+    brokerLiquidator.batchSetV3Providers(providers, true);
+    vm.stopPrank();
+
+    vm.prank(BOT);
+    vm.expectRevert(BrokerLiquidator.SmartCollateralMustUseDedicatedFunction.selector);
+    brokerLiquidator.flashLiquidate(id, address(1), 1e18, pair, "");
+  }
+
+  /// @dev The V3 flash callback takes nothing on the broker's word: the provider must be listed and be
+  ///      the collateral of the broker's market, the loan token its loan token, the pairs whitelisted.
+  function testV3CallbackRejectsUntrustedData() public {
+    MockBrokerForLiquidation mockBroker = new MockBrokerForLiquidation(marketParams.id());
+    _registerMarket(marketParams, address(mockBroker));
+    address[] memory providers = new address[](1);
+    providers[0] = marketParams.collateralToken;
+    vm.prank(MANAGER_ADDR);
+    brokerLiquidator.batchSetV3Providers(providers, true);
+
+    IBrokerLiquidator.MoolahLiquidateData memory d;
+    d.swapV3Collateral = true;
+
+    // a provider that is not listed
+    d.smartProvider = makeAddr("fakeProvider");
+    d.loanToken = marketParams.loanToken;
+    _expectV3CallbackRejected(address(mockBroker), d);
+
+    // the market's provider, but another loan token
+    d.smartProvider = marketParams.collateralToken;
+    d.loanToken = makeAddr("otherLoanToken");
+    _expectV3CallbackRejected(address(mockBroker), d);
+
+    // the market's provider and loan token, but a pair that is not whitelisted
+    d.loanToken = marketParams.loanToken;
+    d.token0Pair = makeAddr("unlistedPair");
+    _expectV3CallbackRejected(address(mockBroker), d);
+  }
+
+  function _expectV3CallbackRejected(address broker, IBrokerLiquidator.MoolahLiquidateData memory d) internal {
+    bytes memory data = abi.encode(d);
+    vm.prank(broker);
+    vm.expectRevert(BrokerLiquidator.NotWhitelisted.selector);
+    brokerLiquidator.onMoolahLiquidate(0, data);
+  }
+
   // ==================== _isSmartCollateral (via liquidate) ====================
 
   function testLiquidateRevertsForSmartCollateral() public {

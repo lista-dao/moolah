@@ -1543,6 +1543,32 @@ contract MarketFactoryTest is Test {
     _expectV3FixedTermRevert(foreign, address(loan2), address(share), MarketFactory.V3ShareMarket.selector);
   }
 
+  /// @dev The BrokerLiquidator must reflow into the factory's vault (or nowhere) and be registered there.
+  function testCreateV3FixedTermMarket_requiresReflowIntoTheVault() public {
+    ERC20Mock loan = new ERC20Mock();
+    ERC20Mock loan2 = new ERC20Mock();
+    (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()));
+    vm.startPrank(manager);
+    liquidationVault.setLiquidator(address(brokerLiquidator), true);
+    brokerLiquidator.setFundSource(address(liquidationVault));
+    vm.stopPrank();
+    _createV3FixedTerm(_newV3Broker(address(loan), address(v3Oracle)), address(loan), address(share));
+
+    // deregistered in the vault: the next market is refused
+    LendingBroker broker2 = _newV3Broker(address(loan2), address(v3Oracle));
+    vm.prank(manager);
+    liquidationVault.setLiquidator(address(brokerLiquidator), false);
+    _expectV3FixedTermRevert(broker2, address(loan2), address(share), MarketFactory.InvalidBrokerLiquidator.selector);
+
+    // the factory's vault moves while the liquidator still reflows into the old one
+    address newVault = makeAddr("newVault");
+    vm.prank(manager);
+    liquidationVault.setLiquidator(address(brokerLiquidator), true);
+    vm.prank(admin);
+    marketFactory.setLiquidationVault(newVault);
+    _expectV3FixedTermRevert(broker2, address(loan2), address(share), MarketFactory.InvalidBrokerLiquidator.selector);
+  }
+
   function testCreateV3FixedTermMarket_accessAndPause() public {
     ERC20Mock loan = new ERC20Mock();
     (MockV3Share share, MockV3Oracle v3Oracle) = _newV3Share(address(new ERC20Mock()));
@@ -1610,6 +1636,12 @@ contract MarketFactoryTest is Test {
     vm.expectRevert(MarketFactory.InvalidV3Share.selector);
     marketFactory.setV3Oracle(address(share), address(v3Oracle));
     share.setTokenOverride(address(0));
+    // the oracle must read the share's own adapter
+    v3Oracle.setAdapter(makeAddr("otherAdapter"));
+    vm.prank(admin);
+    vm.expectRevert(MarketFactory.InvalidV3Oracle.selector);
+    marketFactory.setV3Oracle(address(share), address(v3Oracle));
+    v3Oracle.setAdapter(address(0));
 
     vm.prank(admin);
     marketFactory.setV3Oracle(address(share), address(v3Oracle));

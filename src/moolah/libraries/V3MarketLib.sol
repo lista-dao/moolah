@@ -32,6 +32,11 @@ interface IBrokerOracle {
   function ORACLE() external view returns (address);
 }
 
+/// @dev The shared fund pool a liquidator draws from and reflows into, if any.
+interface IFunded {
+  function fundSource() external view returns (address);
+}
+
 /**
  * @title V3MarketLib
  * @notice MarketFactory's V3 LP share market wiring, kept out of the factory for EIP-170. Linked and
@@ -59,6 +64,7 @@ library V3MarketLib {
   error InvalidLiquidator();
   error V3ShareMarket();
   error InvalidLltv();
+  error InvalidBrokerLiquidator();
 
   event V3ProviderRegistered(address indexed share, address indexed oracle);
 
@@ -137,12 +143,18 @@ library V3MarketLib {
     }
     _pin(v3OracleOf, address(d.moolah), share, oracle);
     require(IERC20(share).totalSupply() > 0 || IV3Provider(share).depositWhitelistEnabled(), V3DepositUnguarded());
+    // reflow into the factory's vault (or nowhere), and draw from it only if registered there
+    IBrokerLiquidator brokerLiq = IBrokerLiquidator(d.brokerLiquidator);
+    address fund = IFunded(address(brokerLiq)).fundSource();
+    require(
+      fund == address(0) || (fund == address(d.liquidationVault) && d.liquidationVault.liquidators(address(brokerLiq))),
+      InvalidBrokerLiquidator()
+    );
 
     if (!d.moolah.flashLoanTokenBlacklist(share)) {
       d.moolah.setFlashLoanTokenBlacklist(share, true);
     }
     // marks the share on the BrokerLiquidator: V3 entry points only, never reflowed
-    IBrokerLiquidator brokerLiq = IBrokerLiquidator(d.brokerLiquidator);
     if (!brokerLiq.v3Providers(share)) {
       address[] memory providers = new address[](1);
       providers[0] = share;
@@ -160,7 +172,7 @@ library V3MarketLib {
   }
 
   /// @dev Bind share, adapter and oracle. Any oracle proxy can claim a share, so the oracle
-  ///      must also use the share's own resilient oracle.
+  ///      must also use the share's own adapter and resilient oracle.
   function validate(address moolah, address share, address oracle) public view {
     require(
       IProvider(share).TOKEN() == share &&
@@ -170,6 +182,7 @@ library V3MarketLib {
     );
     require(
       IV3ProviderOracle(oracle).PROVIDER_SHARE() == share &&
+        IV3ProviderOracle(oracle).ADAPTER() == IV3Provider(share).ADAPTER() &&
         IV3Binding(oracle).resilientOracle() == IV3Provider(share).resilientOracle(),
       InvalidV3Oracle()
     );

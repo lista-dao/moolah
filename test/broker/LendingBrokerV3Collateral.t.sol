@@ -360,6 +360,9 @@ contract LendingBrokerV3CollateralTest is Test {
     vm.prank(bot);
     vm.expectRevert(BrokerLiquidator.SmartCollateralMustUseDedicatedFunction.selector);
     liquidator.liquidate(usdMkt.id, user, 1 ether, 0);
+    vm.prank(bot);
+    vm.expectRevert(BrokerLiquidator.SmartCollateralMustUseDedicatedFunction.selector);
+    liquidator.flashLiquidate(usdMkt.id, user, 1 ether, address(pair), "");
 
     address keeper = makeAddr("keeper");
     vm.startPrank(manager);
