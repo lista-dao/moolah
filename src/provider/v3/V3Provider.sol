@@ -784,7 +784,7 @@ abstract contract V3Provider is
   }
 
   /// @dev A new implementation must keep this vault's Moolah and adapter.
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {
+  function _authorizeUpgrade(address newImplementation) internal virtual override onlyRole(DEFAULT_ADMIN_ROLE) {
     V3ProviderLib.requireSameImmutables(newImplementation);
   }
 }
