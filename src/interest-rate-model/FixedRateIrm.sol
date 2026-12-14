@@ -96,9 +96,9 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
     require(newBorrowRate <= MAX_BORROW_RATE, RATE_TOO_HIGH);
     require(borrowRateStored[id] != newBorrowRate, RATE_SET);
 
-    if (rateCap[id] != 0) {
-      require(newBorrowRate <= int256(rateCap[id]), "rate exceeds cap");
-    }
+    uint256 _cap = rateCap[id] != 0 ? rateCap[id] : uint256(MAX_BORROW_RATE);
+    if (_cap < minCap) _cap = minCap;
+    require(newBorrowRate <= int256(_cap), "rate exceeds cap");
 
     if (rateFloor[id] != 0) {
       require(newBorrowRate >= int256(rateFloor[id]), "rate below floor");

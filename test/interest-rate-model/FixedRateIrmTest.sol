@@ -146,6 +146,34 @@ contract FixedRateIrmTest is Test {
     assertEq(fixedRateIrm.borrowRateView(marketPrams, market), uint256(newBorrowRate));
   }
 
+  function testSetBorrowRateRespectsMinCap(MarketParams memory marketParams, Market memory market) external {
+    Id id = marketParams.id();
+    uint256 lowCap = uint256(0.1 ether) / uint256(365 days);
+    uint256 higherMinCap = uint256(0.2 ether) / uint256(365 days);
+    uint256 midRate = uint256(0.15 ether) / uint256(365 days);
+
+    vm.prank(bot);
+    fixedRateIrm.updateRateCap(id, lowCap);
+
+    vm.prank(manager);
+    fixedRateIrm.updateMinCap(higherMinCap);
+
+    vm.startPrank(bot);
+    // Floor above raw rateCap but <= minCap is valid under effective cap.
+    fixedRateIrm.updateRateFloor(id, midRate);
+
+    // setBorrowRate must allow rates up to effective cap (minCap), not revert against raw rateCap.
+    fixedRateIrm.setBorrowRate(id, int256(midRate));
+    assertEq(fixedRateIrm.borrowRateView(marketParams, market), midRate);
+
+    fixedRateIrm.setBorrowRate(id, int256(higherMinCap));
+    assertEq(fixedRateIrm.borrowRateView(marketParams, market), higherMinCap);
+
+    vm.expectRevert(bytes("rate exceeds cap"));
+    fixedRateIrm.setBorrowRate(id, int256(higherMinCap) + 1);
+    vm.stopPrank();
+  }
+
   /* MOOLAH STUB */
 
   /// @dev This contract is deployed as the IRM's MOOLAH. `updateRateCap`/`updateRateFloor` probe the market
