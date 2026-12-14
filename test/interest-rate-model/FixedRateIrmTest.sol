@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
 
+import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import "forge-std/Test.sol";
 
@@ -30,6 +31,23 @@ contract FixedRateIrmTest is Test {
     vm.startPrank(admin);
     fixedRateIrm.grantRole(fixedRateIrm.BOT(), bot);
     vm.stopPrank();
+  }
+
+  function testUpgradeAcceptsSameMoolah() external {
+    FixedRateIrm implementation = new FixedRateIrm(address(this));
+
+    vm.expectEmit(true, false, false, false, address(fixedRateIrm));
+    emit IERC1967.Upgraded(address(implementation));
+    vm.prank(admin);
+    fixedRateIrm.upgradeToAndCall(address(implementation), "");
+  }
+
+  function testUpgradeRejectsDifferentMoolah() external {
+    FixedRateIrm implementation = new FixedRateIrm(makeAddr("otherMoolah"));
+
+    vm.expectRevert(ErrorsLib.MoolahMismatch.selector);
+    vm.prank(admin);
+    fixedRateIrm.upgradeToAndCall(address(implementation), "");
   }
 
   function testSetBorrowRate(Id id, int256 newBorrowRate) external {

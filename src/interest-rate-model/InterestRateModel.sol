@@ -253,5 +253,7 @@ contract InterestRateModel is UUPSUpgradeable, AccessControlEnumerableUpgradeabl
     emit MinCapUpdate(oldMinCap, newMinCap);
   }
 
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}
+  function _authorizeUpgrade(address newImplementation) internal view override onlyRole(DEFAULT_ADMIN_ROLE) {
+    require(IInterestRateModel(newImplementation).MOOLAH() == MOOLAH, ErrorsLib.MoolahMismatch());
+  }
 }

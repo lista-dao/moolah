@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.34;
+import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import "interest-rate-model/InterestRateModel.sol";
 
@@ -49,6 +50,25 @@ contract InterestRateModelTest is Test {
   }
 
   /* TESTS */
+
+  function testUpgradeAcceptsSameMoolah() external {
+    InterestRateModel implementation = new InterestRateModel(address(this));
+    address upgrader = makeAddr("admin");
+
+    vm.expectEmit(true, false, false, false, address(irm));
+    emit IERC1967.Upgraded(address(implementation));
+    vm.prank(upgrader);
+    irm.upgradeToAndCall(address(implementation), "");
+  }
+
+  function testUpgradeRejectsDifferentMoolah() external {
+    InterestRateModel implementation = new InterestRateModel(makeAddr("otherMoolah"));
+    address upgrader = makeAddr("admin");
+
+    vm.expectRevert(ErrorsLib.MoolahMismatch.selector);
+    vm.prank(upgrader);
+    irm.upgradeToAndCall(address(implementation), "");
+  }
 
   function testDeployment() public {
     vm.expectRevert(bytes(ErrorsLib.ZERO_ADDRESS));
