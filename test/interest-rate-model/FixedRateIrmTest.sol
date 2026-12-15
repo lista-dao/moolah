@@ -33,6 +33,37 @@ contract FixedRateIrmTest is Test {
     vm.stopPrank();
   }
 
+  function testSetBotRoleAdmin() external {
+    bytes32 botRole = fixedRateIrm.BOT();
+    bytes32 managerRole = fixedRateIrm.MANAGER();
+    address newBot = makeAddr("newBot");
+
+    // before: only DEFAULT_ADMIN manages BOT
+    vm.prank(manager);
+    vm.expectRevert();
+    fixedRateIrm.grantRole(botRole, newBot);
+
+    vm.prank(manager);
+    vm.expectRevert();
+    fixedRateIrm.setBotRoleAdmin();
+
+    vm.prank(admin);
+    fixedRateIrm.setBotRoleAdmin();
+    assertEq(fixedRateIrm.getRoleAdmin(botRole), managerRole);
+
+    // after: MANAGER rotates the BOT key, DEFAULT_ADMIN no longer can
+    vm.startPrank(manager);
+    fixedRateIrm.revokeRole(botRole, bot);
+    fixedRateIrm.grantRole(botRole, newBot);
+    vm.stopPrank();
+    assertFalse(fixedRateIrm.hasRole(botRole, bot));
+    assertTrue(fixedRateIrm.hasRole(botRole, newBot));
+
+    vm.prank(admin);
+    vm.expectRevert();
+    fixedRateIrm.grantRole(botRole, bot);
+  }
+
   function testUpgradeAcceptsSameMoolah() external {
     FixedRateIrm implementation = new FixedRateIrm(address(this));
 

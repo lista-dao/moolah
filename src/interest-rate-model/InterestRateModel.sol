@@ -80,6 +80,11 @@ contract InterestRateModel is UUPSUpgradeable, AccessControlEnumerableUpgradeabl
     _grantRole(DEFAULT_ADMIN_ROLE, admin);
   }
 
+  /// @dev Makes MANAGER the admin of the BOT role, so MANAGER can rotate the BOT key.
+  function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    _setRoleAdmin(BOT, MANAGER);
+  }
+
   /* BORROW RATES */
 
   /// @inheritdoc IIrm

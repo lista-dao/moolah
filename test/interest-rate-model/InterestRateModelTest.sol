@@ -51,6 +51,38 @@ contract InterestRateModelTest is Test {
 
   /* TESTS */
 
+  function testSetBotRoleAdmin() external {
+    address admin = makeAddr("admin");
+    address manager = makeAddr("manager");
+    address bot = makeAddr("bot");
+    address newBot = makeAddr("newBot");
+
+    // before: only DEFAULT_ADMIN manages BOT
+    vm.prank(manager);
+    vm.expectRevert();
+    irm.grantRole(BOT, newBot);
+
+    vm.prank(manager);
+    vm.expectRevert();
+    irm.setBotRoleAdmin();
+
+    vm.prank(admin);
+    irm.setBotRoleAdmin();
+    assertEq(irm.getRoleAdmin(BOT), MANAGER);
+
+    // after: MANAGER rotates the BOT key, DEFAULT_ADMIN no longer can
+    vm.startPrank(manager);
+    irm.revokeRole(BOT, bot);
+    irm.grantRole(BOT, newBot);
+    vm.stopPrank();
+    assertFalse(irm.hasRole(BOT, bot));
+    assertTrue(irm.hasRole(BOT, newBot));
+
+    vm.prank(admin);
+    vm.expectRevert();
+    irm.grantRole(BOT, bot);
+  }
+
   function testUpgradeAcceptsSameMoolah() external {
     InterestRateModel implementation = new InterestRateModel(address(this));
     address upgrader = makeAddr("admin");
