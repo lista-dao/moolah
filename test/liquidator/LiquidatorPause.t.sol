@@ -295,6 +295,35 @@ contract LiquidatorPauseTest is BaseTest {
     vm.stopPrank();
   }
 
+  /// @dev BOT cannot change the market / user whitelists while paused; MANAGER setters stay open.
+  function test_publicLiquidator_pausedBlocksBotWhitelists() public {
+    vm.prank(PAUSER_ADDR);
+    publicLiquidator.pause();
+
+    bytes32 mid = Id.unwrap(marketParams.id());
+    address a = makeAddr("any");
+
+    vm.startPrank(BOT_ADDR);
+    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+    publicLiquidator.setMarketWhitelist(mid, true);
+    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+    publicLiquidator.setMarketWhitelist(mid, false);
+    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+    publicLiquidator.setMarketUserWhitelist(mid, a, true);
+    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+    publicLiquidator.setMarketUserWhitelist(mid, a, false);
+    vm.stopPrank();
+
+    address[] memory providers = new address[](1);
+    providers[0] = a;
+    vm.startPrank(MANAGER_ADDR);
+    publicLiquidator.setPairWhitelist(a, true);
+    publicLiquidator.batchSetSmartProviders(providers, true);
+    vm.stopPrank();
+    assertTrue(publicLiquidator.pairWhitelist(a));
+    assertTrue(publicLiquidator.smartProviders(a));
+  }
+
   function test_publicLiquidator_unpauseRestoresLiquidation() public {
     bytes32 mid = Id.unwrap(marketParams.id());
     uint256 collateralAmount = _openUnhealthyPosition();

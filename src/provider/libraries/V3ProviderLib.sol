@@ -7,6 +7,13 @@ import { MarketParamsLib } from "moolah/libraries/MarketParamsLib.sol";
 
 import { IV3DexAdapter } from "../interfaces/IV3DexAdapter.sol";
 
+/// @dev The vault's constructor-set identity; every other immutable is read from the adapter.
+interface IV3ProviderImmutables {
+  function MOOLAH() external view returns (address);
+
+  function ADAPTER() external view returns (address);
+}
+
 /**
  * @title V3ProviderLib
  * @author Lista DAO
@@ -25,6 +32,8 @@ library V3ProviderLib {
   error OracleZero();
   error ProviderNotRegistered();
   error InvalidMarket();
+  error OnlyMoolahOrBroker();
+  error ImmutableMismatch();
 
   /// @param adapter DEX adapter holding the position.
   /// @param oracle  Resilient oracle pricing TOKEN0/TOKEN1 in 8-decimal USD.
@@ -48,6 +57,25 @@ library V3ProviderLib {
   /// @dev The market must use the vault (address(this) under DELEGATECALL) as its collateral token.
   function requireCollateral(IMoolah moolah, Id id) external view {
     if (moolah.idToMarketParams(id).collateralToken != address(this)) revert InvalidMarket();
+  }
+
+  /// @dev An upgrade must keep the vault's Moolah and adapter. Runs via DELEGATECALL, so address(this)
+  ///      is the vault proxy, still on its current implementation.
+  function requireSameImmutables(address newImplementation) external view {
+    IV3ProviderImmutables current = IV3ProviderImmutables(address(this));
+    IV3ProviderImmutables next = IV3ProviderImmutables(newImplementation);
+    if (next.MOOLAH() != current.MOOLAH() || next.ADAPTER() != current.ADAPTER()) revert ImmutableMismatch();
+  }
+
+  /// @dev msg.sender must be the broker Moolah registered (setMarketBroker) on a market collateralized by
+  ///      the vault. A caller without MARKET_ID() is not a broker.
+  function requireBroker(IMoolah moolah) external view {
+    (bool ok, bytes memory ret) = msg.sender.staticcall(abi.encodeWithSignature("MARKET_ID()"));
+    if (ok && ret.length == 32) {
+      Id id = abi.decode(ret, (Id));
+      if (moolah.brokers(id) == msg.sender && moolah.idToMarketParams(id).collateralToken == address(this)) return;
+    }
+    revert OnlyMoolahOrBroker();
   }
 
   /// @notice 8-decimal USD value of a (amount0, amount1) pair at the resilient oracle's prices.

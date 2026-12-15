@@ -17,6 +17,7 @@ interface IBrokerLiquidator {
     address token1Pair;
     bytes swapToken0Data;
     bytes swapToken1Data;
+    bool swapV3Collateral; // V3 share collateral: smartProvider is the V3Provider (the collateral token)
   }
   function withdrawERC20(address token, uint256 amount) external;
   function withdrawETH(uint256 amount) external;
@@ -67,6 +68,34 @@ interface IBrokerLiquidator {
     bytes memory payload
   ) external returns (uint256, uint256);
 
+  function liquidateV3Collateral(
+    bytes32 id,
+    address borrower,
+    uint256 seizedAssets,
+    uint256 repaidShares,
+    uint256 minToken0Amt,
+    uint256 minToken1Amt
+  ) external returns (uint256, uint256);
+
+  function flashLiquidateV3Collateral(
+    bytes32 id,
+    address borrower,
+    uint256 seizedAssets,
+    address token0Pair,
+    address token1Pair,
+    bytes calldata swapToken0Data,
+    bytes calldata swapToken1Data,
+    uint256 minToken0Amt,
+    uint256 minToken1Amt
+  ) external returns (uint256, uint256);
+
+  function redeemV3Shares(
+    address v3Provider,
+    uint256 shares,
+    uint256 minToken0Amt,
+    uint256 minToken1Amt
+  ) external returns (uint256, uint256);
+
   function sellToken(
     address pair,
     address tokenIn,
@@ -99,6 +128,10 @@ interface IBrokerLiquidator {
   function batchSetSmartProviders(address[] calldata providers, bool status) external;
 
   function smartProviders(address provider) external view returns (bool);
+
+  function batchSetV3Providers(address[] calldata providers, bool status) external;
+
+  function v3Providers(address provider) external view returns (bool);
 
   function marketIdToBroker(bytes32 id) external view returns (address);
 

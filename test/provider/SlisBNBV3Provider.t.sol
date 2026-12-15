@@ -730,7 +730,7 @@ contract SlisBNBV3ProviderTest is Test {
     _deposit(user, 10 ether, 10 ether);
 
     vm.prank(user);
-    vm.expectRevert(V3Provider.OnlyMoolah.selector);
+    vm.expectRevert(V3Provider.OnlyMoolahOrBroker.selector);
     provider.transfer(user2, 1);
   }
 

@@ -134,6 +134,8 @@ abstract contract V3Provider is
   error Unauthorized();
   error InsufficientShares();
   error OnlyMoolah();
+  error OnlyMoolahOrBroker();
+  error ImmutableMismatch();
   error NotWhitelisted();
   error StandardEntryDisabled();
   error BnbTransferFailed();
@@ -219,9 +221,11 @@ abstract contract V3Provider is
 
   /* ──────────────────── ERC20 transfer restrictions ───────────────── */
 
-  /// @dev Only Moolah may transfer shares (prevents orphaning the position by moving collateral out).
+  /// @dev Only Moolah, or the broker Moolah registered on a market of this share, may transfer shares
+  ///      (prevents orphaning the position by moving collateral out). The broker passes seized shares
+  ///      on to its liquidator; Moolah.setMarketBroker is the only switch, so no role is kept here.
   function transfer(address to, uint256 value) public override(ERC20Upgradeable, IERC20) returns (bool) {
-    if (msg.sender != address(MOOLAH)) revert OnlyMoolah();
+    if (msg.sender != address(MOOLAH)) V3ProviderLib.requireBroker(MOOLAH);
     _transfer(msg.sender, to, value);
     return true;
   }
@@ -779,5 +783,8 @@ abstract contract V3Provider is
     }
   }
 
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}
+  /// @dev A new implementation must keep this vault's Moolah and adapter.
+  function _authorizeUpgrade(address newImplementation) internal virtual override onlyRole(DEFAULT_ADMIN_ROLE) {
+    V3ProviderLib.requireSameImmutables(newImplementation);
+  }
 }

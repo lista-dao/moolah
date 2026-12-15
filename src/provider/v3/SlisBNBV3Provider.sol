@@ -147,4 +147,7 @@ contract SlisBNBV3Provider is V3Provider {
       ISlisBNBxMinter(slisBNBxMinter).rebalance(account);
     }
   }
+
+  /// @dev The admin is responsible for verifying the new implementation's Moolah and adapter.
+  function _authorizeUpgrade(address) internal view override onlyRole(DEFAULT_ADMIN_ROLE) {}
 }

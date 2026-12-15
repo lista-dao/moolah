@@ -52,16 +52,32 @@ contract MockV3Share {
   function setTokenOverride(address token) external {
     tokenOverride = token;
   }
+
+  function symbol() external pure returns (string memory) {
+    return "V3LP";
+  }
 }
 
 /// @dev The V3ProviderOracle surface MarketFactory and Moolah.createMarket read.
 contract MockV3Oracle {
   address public PROVIDER_SHARE;
   address public resilientOracle;
+  address public adapterOverride;
 
   constructor(address share, address _resilientOracle) {
     PROVIDER_SHARE = share;
     resilientOracle = _resilientOracle;
+  }
+
+  /// @dev The share's own adapter unless overridden.
+  function ADAPTER() external view returns (address) {
+    if (adapterOverride != address(0)) return adapterOverride;
+    (bool ok, bytes memory ret) = PROVIDER_SHARE.staticcall(abi.encodeWithSignature("ADAPTER()"));
+    return ok && ret.length == 32 ? abi.decode(ret, (address)) : address(0);
+  }
+
+  function setAdapter(address adapter) external {
+    adapterOverride = adapter;
   }
 
   function peek(address) external pure returns (uint256) {
