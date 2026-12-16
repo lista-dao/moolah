@@ -77,8 +77,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   ///      appended.
   mapping(address => bool) public v3Providers;
   /// @dev The broker being liquidated, set for the duration of the broker's liquidate call. Only this
-  ///      broker may call onMoolahLiquidate. Storage appended.
-  address private _activeBroker;
+  ///      broker may call onMoolahLiquidate. Transient: takes no storage slot.
+  address private transient _activeBroker;
 
   bytes32 public constant MANAGER = keccak256("MANAGER"); // manager role
   bytes32 public constant BOT = keccak256("BOT"); // bot role
