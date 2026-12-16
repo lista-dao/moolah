@@ -437,10 +437,17 @@ contract MoolahVaultManagerTest is Test {
     bytes32 botRole = vaultManager.BOT();
     address newBot = makeAddr("newBot");
 
-    vm.prank(manager);
+    // set at initialization
+    assertEq(vaultManager.getRoleAdmin(botRole), vaultManager.MANAGER());
+    vm.prank(admin);
     vm.expectRevert();
     vaultManager.grantRole(botRole, newBot);
 
+    vm.prank(manager);
+    vm.expectRevert();
+    vaultManager.setBotRoleAdmin();
+
+    // the migration entry point for proxies initialized earlier
     vm.prank(admin);
     vaultManager.setBotRoleAdmin();
     assertEq(vaultManager.getRoleAdmin(botRole), vaultManager.MANAGER());

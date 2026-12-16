@@ -54,6 +54,7 @@ contract RewardHarvester is UUPSUpgradeable, AccessControlEnumerableUpgradeable,
     _grantRole(DEFAULT_ADMIN_ROLE, admin);
     _grantRole(MANAGER, manager);
     _grantRole(BOT, bot);
+    _setRoleAdmin(BOT, MANAGER);
   }
 
   /// @dev Makes MANAGER the admin of the BOT role, so MANAGER can rotate the BOT key.

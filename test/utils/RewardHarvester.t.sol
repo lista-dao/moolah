@@ -211,7 +211,9 @@ contract RewardHarvesterTest is Test {
     bytes32 botRole = harvester.BOT();
     address newBot = makeAddr("newBot");
 
-    vm.prank(hManager);
+    // set at initialization
+    assertEq(harvester.getRoleAdmin(botRole), harvester.MANAGER());
+    vm.prank(hAdmin);
     vm.expectRevert();
     harvester.grantRole(botRole, newBot);
 
@@ -219,6 +221,7 @@ contract RewardHarvesterTest is Test {
     vm.expectRevert();
     harvester.setBotRoleAdmin();
 
+    // the migration entry point for proxies initialized earlier
     vm.prank(hAdmin);
     harvester.setBotRoleAdmin();
     assertEq(harvester.getRoleAdmin(botRole), harvester.MANAGER());

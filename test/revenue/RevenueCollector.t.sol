@@ -173,7 +173,9 @@ contract RevenueCollectorTest is Test {
     bytes32 botRole = revenueCollector.BOT();
     address newBot = makeAddr("newBot");
 
-    vm.prank(manager);
+    // set at initialization
+    assertEq(revenueCollector.getRoleAdmin(botRole), revenueCollector.MANAGER());
+    vm.prank(admin);
     vm.expectRevert();
     revenueCollector.grantRole(botRole, newBot);
 
@@ -181,6 +183,7 @@ contract RevenueCollectorTest is Test {
     vm.expectRevert();
     revenueCollector.setBotRoleAdmin();
 
+    // the migration entry point for proxies initialized earlier
     vm.prank(admin);
     revenueCollector.setBotRoleAdmin();
     assertEq(revenueCollector.getRoleAdmin(botRole), revenueCollector.MANAGER());

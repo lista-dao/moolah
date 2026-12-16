@@ -96,6 +96,7 @@ contract RevenueCollector is UUPSUpgradeable, AccessControlEnumerableUpgradeable
     _grantRole(DEFAULT_ADMIN_ROLE, admin);
     _grantRole(MANAGER, manager);
     _grantRole(BOT, bot);
+    _setRoleAdmin(BOT, MANAGER);
 
     for (uint256 i = 0; i < pools.length; i++) {
       require(pools[i] != address(0), "zero address");
