@@ -181,6 +181,7 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
     if (rate > _cap) rate = _cap;
     // Adjust rate to make sure the rate >= floor
     uint256 floor = rateFloor[id];
+    if (floor > _cap) floor = _cap;
     if (rate < floor) rate = floor;
     return rate;
   }
