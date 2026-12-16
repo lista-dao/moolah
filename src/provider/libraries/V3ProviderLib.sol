@@ -59,6 +59,13 @@ library V3ProviderLib {
     if (moolah.idToMarketParams(id).collateralToken != address(this)) revert InvalidMarket();
   }
 
+  /// @dev Collateral counted by sync: 0 on a market the vault is not registered for, where Moolah skips
+  ///      the vault's hooks. Syncing such a market clears what was recorded for it.
+  function collateralOf(IMoolah moolah, Id id, address account) external view returns (uint256) {
+    if (moolah.providers(id, address(this)) != address(this)) return 0;
+    return moolah.position(id, account).collateral;
+  }
+
   /// @dev An upgrade must keep the vault's Moolah and adapter. Runs via DELEGATECALL, so address(this)
   ///      is the vault proxy, still on its current implementation.
   function requireSameImmutables(address newImplementation) external view {
