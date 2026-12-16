@@ -169,6 +169,30 @@ contract RevenueCollectorTest is Test {
     fresh.claimDexFee(address(mockPool1));
   }
 
+  function test_setBotRoleAdmin() public {
+    bytes32 botRole = revenueCollector.BOT();
+    address newBot = makeAddr("newBot");
+
+    vm.prank(manager);
+    vm.expectRevert();
+    revenueCollector.grantRole(botRole, newBot);
+
+    vm.prank(manager);
+    vm.expectRevert();
+    revenueCollector.setBotRoleAdmin();
+
+    vm.prank(admin);
+    revenueCollector.setBotRoleAdmin();
+    assertEq(revenueCollector.getRoleAdmin(botRole), revenueCollector.MANAGER());
+
+    vm.startPrank(manager);
+    revenueCollector.revokeRole(botRole, bot);
+    revenueCollector.grantRole(botRole, newBot);
+    vm.stopPrank();
+    assertFalse(revenueCollector.hasRole(botRole, bot));
+    assertTrue(revenueCollector.hasRole(botRole, newBot));
+  }
+
   function test_setSsFactory() public {
     MockStableSwapFactory other = new MockStableSwapFactory();
 

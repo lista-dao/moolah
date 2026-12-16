@@ -143,11 +143,7 @@ contract MoolahVaultManagerTest is Test {
     vault.grantRole(vault.ALLOCATOR(), address(vaultManager));
     vm.stopPrank();
     vm.startPrank(manager);
-    vaultManager.setMaxSupplyValue(99 ether);
-    vm.stopPrank();
-
-    vm.startPrank(manager);
-    vaultManager.setMaxSupplyValue(type(uint256).max);
+    vaultManager.setMaxSupplyValue(vaultManager.MAX_SUPPLY_VALUE_CAP());
     vm.stopPrank();
   }
 
@@ -391,6 +387,70 @@ contract MoolahVaultManagerTest is Test {
       )
     );
     vaultManager.setMaxSupplyValue(100 ether);
+  }
+
+  function test_setMaxSupplyValueCapped() public {
+    uint256 cap = vaultManager.MAX_SUPPLY_VALUE_CAP();
+    vm.startPrank(manager);
+    vaultManager.setMaxSupplyValue(1e8);
+    vm.expectRevert(bytes("Exceed cap"));
+    vaultManager.setMaxSupplyValue(cap + 1);
+    vaultManager.setMaxSupplyValue(cap);
+    vm.stopPrank();
+    assertEq(vaultManager.maxSupplyValue(), cap);
+  }
+
+  function test_pauseBlocksBotOps() public {
+    bytes32 pauserRole = vaultManager.PAUSER();
+    address vmPauser = makeAddr("vmPauser");
+    vm.prank(admin);
+    vaultManager.grantRole(pauserRole, vmPauser);
+
+    vm.prank(manager);
+    vm.expectRevert();
+    vaultManager.pause();
+
+    vm.prank(vmPauser);
+    vaultManager.pause();
+    assertTrue(vaultManager.paused());
+
+    vm.startPrank(bot);
+    vm.expectRevert(bytes("Paused"));
+    vaultManager.removeMarketFromVault(address(vault), marketParams1.id());
+    vm.expectRevert(bytes("Paused"));
+    vaultManager.withdrawFromMoolah(marketParams1.id(), 1, 0);
+    vm.expectRevert(bytes("Paused"));
+    vaultManager.withdrawToken(marketParams1.loanToken);
+    vm.stopPrank();
+
+    // the pauser can halt but not resume
+    vm.prank(vmPauser);
+    vm.expectRevert();
+    vaultManager.unpause();
+
+    vm.prank(manager);
+    vaultManager.unpause();
+    assertFalse(vaultManager.paused());
+  }
+
+  function test_setBotRoleAdmin() public {
+    bytes32 botRole = vaultManager.BOT();
+    address newBot = makeAddr("newBot");
+
+    vm.prank(manager);
+    vm.expectRevert();
+    vaultManager.grantRole(botRole, newBot);
+
+    vm.prank(admin);
+    vaultManager.setBotRoleAdmin();
+    assertEq(vaultManager.getRoleAdmin(botRole), vaultManager.MANAGER());
+
+    vm.startPrank(manager);
+    vaultManager.revokeRole(botRole, bot);
+    vaultManager.grantRole(botRole, newBot);
+    vm.stopPrank();
+    assertFalse(vaultManager.hasRole(botRole, bot));
+    assertTrue(vaultManager.hasRole(botRole, newBot));
   }
 
   function test_revertWithdrawTokenNotBot() public {

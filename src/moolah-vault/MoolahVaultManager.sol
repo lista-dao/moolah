@@ -24,14 +24,19 @@ contract MoolahVaultManager is UUPSUpgradeable, AccessControlEnumerableUpgradeab
   mapping(address => bool) public vaultWhitelist;
   /// @dev The address that will receive withdrawn tokens from this contract.
   address public receiver;
-  /// @dev The maximum supply value (in USD with 8 decimals) for a market to be removed.
+  /// @dev The maximum position value (in USD with 8 decimals) of a market that can be removed.
   uint256 public maxSupplyValue;
+  /// @dev Halts the BOT entry points. Storage appended.
+  bool public paused;
 
   /// @dev The Moolah contract instance.
   IMoolah public immutable MOOLAH;
 
   bytes32 public constant MANAGER = keccak256("MANAGER"); // manager role
   bytes32 public constant BOT = keccak256("BOT"); // bot role
+  bytes32 public constant PAUSER = keccak256("PAUSER"); // pauser role
+  /// @dev Upper bound of maxSupplyValue (USD, 8 decimals).
+  uint256 public constant MAX_SUPPLY_VALUE_CAP = 500_000e8;
 
   event WhitelistUpdated(address indexed vault, bool status);
   event ReceiverUpdated(address indexed newReceiver);
@@ -39,6 +44,13 @@ contract MoolahVaultManager is UUPSUpgradeable, AccessControlEnumerableUpgradeab
   event WithdrawnFromMoolah(Id indexed marketId, uint256 amount, uint256 shares);
   event TokenWithdrawn(address indexed token, uint256 amount);
   event MaxSupplyValueUpdated(uint256 newMaxSupplyValue);
+  event Paused(address account);
+  event Unpaused(address account);
+
+  modifier whenNotPaused() {
+    require(!paused, "Paused");
+    _;
+  }
 
   /// @dev Constructor that sets the Moolah contract address.
   /// @param _moolah The address of the Moolah contract.
@@ -65,6 +77,7 @@ contract MoolahVaultManager is UUPSUpgradeable, AccessControlEnumerableUpgradeab
     require(manager != address(0), "ZeroAddress");
     require(bot != address(0), "ZeroAddress");
     require(_receiver != address(0), "ZeroAddress");
+    require(_maxSupplyValue <= MAX_SUPPLY_VALUE_CAP, "Exceed cap");
 
     __AccessControl_init();
 
@@ -76,10 +89,27 @@ contract MoolahVaultManager is UUPSUpgradeable, AccessControlEnumerableUpgradeab
     maxSupplyValue = _maxSupplyValue;
   }
 
+  /// @dev Makes MANAGER the admin of the BOT role, so MANAGER can rotate the BOT key.
+  function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    _setRoleAdmin(BOT, MANAGER);
+  }
+
+  function pause() external onlyRole(PAUSER) {
+    require(!paused, "Already set");
+    paused = true;
+    emit Paused(msg.sender);
+  }
+
+  function unpause() external onlyRole(MANAGER) {
+    require(paused, "Already set");
+    paused = false;
+    emit Unpaused(msg.sender);
+  }
+
   /// @dev Removes a market from a vault by reallocating its supply to another market and setting its cap to 0.
   /// @param vault The address of the vault to remove the market from.
   /// @param id The ID of the market to remove.
-  function removeMarketFromVault(address vault, Id id) external onlyRole(BOT) {
+  function removeMarketFromVault(address vault, Id id) external onlyRole(BOT) whenNotPaused {
     require(vaultWhitelist[vault], "Vault not whitelisted");
     // query market params and expected supply assets
     MarketParams memory marketParams = MOOLAH.idToMarketParams(id);
@@ -174,7 +204,7 @@ contract MoolahVaultManager is UUPSUpgradeable, AccessControlEnumerableUpgradeab
   }
 
   /// @dev Withdraws all supplied assets of a market from Moolah to this contract.
-  function withdrawFromMoolah(Id id, uint256 assets, uint256 shares) external onlyRole(BOT) {
+  function withdrawFromMoolah(Id id, uint256 assets, uint256 shares) external onlyRole(BOT) whenNotPaused {
     // query market params and expected supply assets
     require(assets > 0 || shares > 0, "zero assets and shares");
 
@@ -210,7 +240,7 @@ contract MoolahVaultManager is UUPSUpgradeable, AccessControlEnumerableUpgradeab
   }
 
   /// @dev Withdraws token from this contract to the receiver address.
-  function withdrawToken(address token) external onlyRole(BOT) {
+  function withdrawToken(address token) external onlyRole(BOT) whenNotPaused {
     require(receiver != address(0), "Receiver not set");
     uint256 amount = IERC20(token).balanceOf(address(this));
     IERC20(token).safeTransfer(receiver, amount);
@@ -222,6 +252,7 @@ contract MoolahVaultManager is UUPSUpgradeable, AccessControlEnumerableUpgradeab
   /// @param _maxSupplyValue The maximum supply value to set.
   function setMaxSupplyValue(uint256 _maxSupplyValue) external onlyRole(MANAGER) {
     require(maxSupplyValue != _maxSupplyValue, "Already set");
+    require(_maxSupplyValue <= MAX_SUPPLY_VALUE_CAP, "Exceed cap");
     maxSupplyValue = _maxSupplyValue;
 
     emit MaxSupplyValueUpdated(_maxSupplyValue);

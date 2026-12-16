@@ -207,6 +207,30 @@ contract RewardHarvesterTest is Test {
     harvester.harvest(claims, 0);
   }
 
+  function test_setBotRoleAdmin() public {
+    bytes32 botRole = harvester.BOT();
+    address newBot = makeAddr("newBot");
+
+    vm.prank(hManager);
+    vm.expectRevert();
+    harvester.grantRole(botRole, newBot);
+
+    vm.prank(hManager);
+    vm.expectRevert();
+    harvester.setBotRoleAdmin();
+
+    vm.prank(hAdmin);
+    harvester.setBotRoleAdmin();
+    assertEq(harvester.getRoleAdmin(botRole), harvester.MANAGER());
+
+    vm.startPrank(hManager);
+    harvester.revokeRole(botRole, bot);
+    harvester.grantRole(botRole, newBot);
+    vm.stopPrank();
+    assertFalse(harvester.hasRole(botRole, bot));
+    assertTrue(harvester.hasRole(botRole, newBot));
+  }
+
   function test_rescue_managerOnly() public {
     address to = makeAddr("rescueTo");
 

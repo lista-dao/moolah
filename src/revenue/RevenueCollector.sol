@@ -110,6 +110,11 @@ contract RevenueCollector is UUPSUpgradeable, AccessControlEnumerableUpgradeable
     }
   }
 
+  /// @dev Makes MANAGER the admin of the BOT role, so MANAGER can rotate the BOT key.
+  function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    _setRoleAdmin(BOT, MANAGER);
+  }
+
   /**
    * @dev Claims admin fees from stable swap pools
    * @param pools The list of stable swap pools to claim fees from

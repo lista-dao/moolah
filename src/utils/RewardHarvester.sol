@@ -56,6 +56,11 @@ contract RewardHarvester is UUPSUpgradeable, AccessControlEnumerableUpgradeable,
     _grantRole(BOT, bot);
   }
 
+  /// @dev Makes MANAGER the admin of the BOT role, so MANAGER can rotate the BOT key.
+  function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    _setRoleAdmin(BOT, MANAGER);
+  }
+
   /// @notice Claim launchpool BNB for the given epochs (to this contract) and compound it into the vault.
   /// @param claims Per-epoch claim data (epochId, amount, Merkle proof). `_account` is hardcoded to this contract,
   ///        so the distributor pays the harvester directly and the BOT cannot redirect the funds.

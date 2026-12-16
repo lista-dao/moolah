@@ -378,7 +378,7 @@ contract CollateralYieldVault is
     _pause();
   }
 
-  function unpause() external onlyRole(PAUSER) {
+  function unpause() external onlyRole(MANAGER) {
     _unpause();
   }
 
