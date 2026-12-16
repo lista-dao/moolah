@@ -2186,28 +2186,66 @@ contract SlisBNBV3ProviderTest is Test {
     assertEq(provider.userTotalDeposit(user), totalBefore);
   }
 
-  /// @dev On an unregistered market Moolah skips the vault's hooks, so its positions are not counted.
-  function test_syncUserBalance_unregisteredMarket_reverts() public {
-    _deposit(user, 10 ether, 10 ether);
-    uint256 totalBefore = provider.userTotalDeposit(user);
+  /// @dev On an unregistered market Moolah skips the vault's hooks, so sync counts its positions as 0
+  ///      and clears what was recorded while the market was registered.
+  function test_syncUserBalance_unregisteredMarket_clearsDeposit() public {
+    SlisBNBxMinter minter = _deployMinter();
+    vm.prank(manager);
+    provider.setSlisBNBxMinter(address(minter));
 
-    (, Id secondId) = _createSecondMarket();
-    provider.syncUserBalance(secondId, user); // registered: allowed
+    (uint256 shares, , ) = _deposit(user, 10 ether, 10 ether);
+    (uint256 shares2, , ) = _deposit(user2, 20 ether, 20 ether);
+    assertGt(ISlisBNBx(SLISBNBX).balanceOf(user), 0, "setup: slisBNBx minted");
 
     vm.prank(MANAGER_ADDR);
-    moolah.setProvider(secondId, address(provider), false);
+    moolah.setProvider(marketId, address(provider), false);
 
-    vm.expectRevert(V3ProviderLib.ProviderNotRegistered.selector);
-    provider.syncUserBalance(secondId, user);
+    provider.syncUserBalance(marketId, user);
+    assertEq(provider.userMarketDeposit(user, marketId), 0, "market deposit cleared");
+    assertEq(provider.userTotalDeposit(user), 0, "total deposit cleared");
+    assertEq(ISlisBNBx(SLISBNBX).balanceOf(user), 0, "slisBNBx burned");
+    (, , uint256 col) = moolah.position(marketId, user);
+    assertEq(col, shares, "position itself untouched");
 
     Id[] memory ids = new Id[](1);
-    ids[0] = secondId;
+    ids[0] = marketId;
     address[] memory accounts = new address[](1);
-    accounts[0] = user;
-    vm.expectRevert(V3ProviderLib.ProviderNotRegistered.selector);
+    accounts[0] = user2;
     provider.bulkSyncUserBalance(ids, accounts);
+    assertEq(provider.userMarketDeposit(user2, marketId), 0, "bulk: market deposit cleared");
+    assertEq(provider.userTotalDeposit(user2), 0, "bulk: total deposit cleared");
+    assertEq(ISlisBNBx(SLISBNBX).balanceOf(user2), 0, "bulk: slisBNBx burned");
+    (, , col) = moolah.position(marketId, user2);
+    assertEq(col, shares2);
 
-    assertEq(provider.userTotalDeposit(user), totalBefore);
+    // registered again: the position counts again
+    vm.prank(MANAGER_ADDR);
+    moolah.setProvider(marketId, address(provider), true);
+    provider.syncUserBalance(marketId, user);
+    assertEq(provider.userTotalDeposit(user), shares);
+  }
+
+  /// @dev Shares withdrawn straight from Moolah on a delisted market are counted once after they move to
+  ///      a registered market, not once per market.
+  function test_syncUserBalance_unregisteredMarket_notCountedTwice() public {
+    (uint256 shares, , ) = _deposit(user, 10 ether, 10 ether);
+    (MarketParams memory secondParams, Id secondId) = _createSecondMarket();
+
+    vm.prank(MANAGER_ADDR);
+    moolah.setProvider(marketId, address(provider), false);
+
+    // no hook runs on this exit, so the record goes stale
+    vm.startPrank(user);
+    moolah.withdrawCollateral(marketParams, shares, user, user);
+    assertEq(provider.userMarketDeposit(user, marketId), shares, "stale until synced");
+    provider.supplyShares(secondParams, shares, user);
+    vm.stopPrank();
+    assertEq(provider.userTotalDeposit(user), 2 * shares, "stale record still counted");
+
+    provider.syncUserBalance(marketId, user);
+    assertEq(provider.userMarketDeposit(user, marketId), 0);
+    assertEq(provider.userMarketDeposit(user, secondId), shares);
+    assertEq(provider.userTotalDeposit(user), shares, "counted once");
   }
 
   /* ─────────────────── slisBNBx: minter integration ──────────────── */

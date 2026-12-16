@@ -109,14 +109,14 @@ contract SlisBNBV3Provider is V3Provider {
   }
 
   function syncUserBalance(Id id, address account) external {
-    V3ProviderLib.requireRegistered(MOOLAH, id);
+    V3ProviderLib.requireCollateral(MOOLAH, id);
     _syncPosition(id, account);
   }
 
   function bulkSyncUserBalance(Id[] calldata ids, address[] calldata accounts) external {
     if (ids.length != accounts.length) revert LengthMismatch();
     for (uint256 i = 0; i < accounts.length; i++) {
-      V3ProviderLib.requireRegistered(MOOLAH, ids[i]);
+      V3ProviderLib.requireCollateral(MOOLAH, ids[i]);
       _syncPosition(ids[i], accounts[i]);
     }
   }
@@ -135,7 +135,7 @@ contract SlisBNBV3Provider is V3Provider {
   }
 
   function _syncPosition(Id id, address account) internal {
-    uint256 current = MOOLAH.position(id, account).collateral;
+    uint256 current = V3ProviderLib.collateralOf(MOOLAH, id, account);
     if (current >= userMarketDeposit[account][id]) {
       userTotalDeposit[account] += current - userMarketDeposit[account][id];
     } else {
