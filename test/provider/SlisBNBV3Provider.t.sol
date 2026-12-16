@@ -742,27 +742,46 @@ contract SlisBNBV3ProviderTest is Test {
     provider.transferFrom(MOOLAH_PROXY, user2, 1);
   }
 
-  /// @dev Even Moolah's own transferFrom must debit the allowance the owner granted it, rather than
-  ///      moving shares with an unbounded allowance. No allowance ⇒ revert; a set allowance is spent.
-  function test_transferRestriction_moolahTransferFromSpendsAllowance() public {
+  /// @dev Moolah's transferFrom only pulls from the vault, and debits the allowance the vault granted.
+  function test_transferRestriction_moolahTransferFromOnlyFromVault() public {
     (uint256 shares, , ) = _deposit(user, 10 ether, 10 ether);
-    // The deposit path parked the shares in Moolah as collateral; move them back to `user` to hold.
     vm.prank(user);
     provider.withdrawShares(marketParams, shares, user, user);
 
-    // Moolah with no allowance from `user` cannot pull shares.
-    vm.prank(MOOLAH_PROXY);
-    vm.expectRevert();
-    provider.transferFrom(user, user2, shares);
-
-    // With an allowance set, Moolah's transferFrom succeeds and the allowance is debited.
+    // a holder's allowance does not let Moolah pull their shares
     vm.prank(user);
     provider.approve(MOOLAH_PROXY, shares);
     vm.prank(MOOLAH_PROXY);
+    vm.expectRevert(V3Provider.OnlyMoolah.selector);
     provider.transferFrom(user, user2, shares);
 
-    assertEq(provider.balanceOf(user2), shares, "shares moved to user2");
-    assertEq(provider.allowance(user, MOOLAH_PROXY), 0, "allowance fully spent");
+    // supplyShares parks the shares in the vault and approves Moolah for exactly that amount
+    vm.prank(user);
+    provider.supplyShares(marketParams, shares, user);
+    assertEq(provider.allowance(address(provider), MOOLAH_PROXY), 0, "allowance fully spent");
+
+    // no allowance from the vault: Moolah cannot pull
+    vm.prank(MOOLAH_PROXY);
+    vm.expectRevert();
+    provider.transferFrom(address(provider), user2, 1);
+  }
+
+  /// @dev On a market with no provider set, Moolah lets anyone supply collateral. A holder still cannot
+  ///      supply shares there directly, bypassing supplyShares and its gates.
+  function test_transferRestriction_directSupplyCollateralReverts() public {
+    (uint256 shares, , ) = _deposit(user, 10 ether, 10 ether);
+    (MarketParams memory secondParams, Id secondId) = _createSecondMarket();
+    vm.prank(MANAGER_ADDR);
+    moolah.setProvider(secondId, address(provider), false);
+
+    vm.startPrank(user);
+    provider.withdrawShares(marketParams, shares, user, user);
+    provider.approve(MOOLAH_PROXY, shares);
+    vm.expectRevert();
+    moolah.supplyCollateral(secondParams, shares, user, "");
+    vm.stopPrank();
+
+    assertEq(provider.balanceOf(user), shares, "shares stay with the holder");
   }
 
   function test_rebalance_onlyBot() public {
@@ -2162,6 +2181,30 @@ contract SlisBNBV3ProviderTest is Test {
     accounts[0] = user;
 
     vm.expectRevert(V3ProviderLib.InvalidMarket.selector);
+    provider.bulkSyncUserBalance(ids, accounts);
+
+    assertEq(provider.userTotalDeposit(user), totalBefore);
+  }
+
+  /// @dev On an unregistered market Moolah skips the vault's hooks, so its positions are not counted.
+  function test_syncUserBalance_unregisteredMarket_reverts() public {
+    _deposit(user, 10 ether, 10 ether);
+    uint256 totalBefore = provider.userTotalDeposit(user);
+
+    (, Id secondId) = _createSecondMarket();
+    provider.syncUserBalance(secondId, user); // registered: allowed
+
+    vm.prank(MANAGER_ADDR);
+    moolah.setProvider(secondId, address(provider), false);
+
+    vm.expectRevert(V3ProviderLib.ProviderNotRegistered.selector);
+    provider.syncUserBalance(secondId, user);
+
+    Id[] memory ids = new Id[](1);
+    ids[0] = secondId;
+    address[] memory accounts = new address[](1);
+    accounts[0] = user;
+    vm.expectRevert(V3ProviderLib.ProviderNotRegistered.selector);
     provider.bulkSyncUserBalance(ids, accounts);
 
     assertEq(provider.userTotalDeposit(user), totalBefore);

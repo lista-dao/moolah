@@ -109,14 +109,14 @@ contract SlisBNBV3Provider is V3Provider {
   }
 
   function syncUserBalance(Id id, address account) external {
-    V3ProviderLib.requireCollateral(MOOLAH, id);
+    V3ProviderLib.requireRegistered(MOOLAH, id);
     _syncPosition(id, account);
   }
 
   function bulkSyncUserBalance(Id[] calldata ids, address[] calldata accounts) external {
     if (ids.length != accounts.length) revert LengthMismatch();
     for (uint256 i = 0; i < accounts.length; i++) {
-      V3ProviderLib.requireCollateral(MOOLAH, ids[i]);
+      V3ProviderLib.requireRegistered(MOOLAH, ids[i]);
       _syncPosition(ids[i], accounts[i]);
     }
   }
