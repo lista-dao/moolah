@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.34;
+import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import "interest-rate-model/InterestRateModel.sol";
 
@@ -32,10 +33,10 @@ contract InterestRateModelTest is Test {
       abi.encodeWithSelector(InterestRateModel.initialize.selector, admin)
     );
     irm = InterestRateModel(address(proxy_));
-    vm.startPrank(admin);
+    vm.prank(admin);
     irm.grantRole(MANAGER, manager);
+    vm.prank(manager);
     irm.grantRole(BOT, bot);
-    vm.stopPrank();
 
     assertTrue(irm.hasRole(MANAGER, manager));
     assertTrue(irm.hasRole(BOT, bot));
@@ -49,6 +50,73 @@ contract InterestRateModelTest is Test {
   }
 
   /* TESTS */
+
+  function testInitializeSetsBotRoleAdmin() external view {
+    assertEq(irm.getRoleAdmin(BOT), MANAGER);
+  }
+
+  function testSetBotRoleAdmin() external {
+    address admin = makeAddr("admin");
+    address manager = makeAddr("manager");
+    address bot = makeAddr("bot");
+    address newBot = makeAddr("newBot");
+
+    // simulate a proxy initialized before initialize set the BOT role admin
+    _resetBotRoleAdmin(address(irm));
+    assertEq(irm.getRoleAdmin(BOT), bytes32(0));
+
+    // before: only DEFAULT_ADMIN manages BOT
+    vm.prank(manager);
+    vm.expectRevert();
+    irm.grantRole(BOT, newBot);
+
+    vm.prank(manager);
+    vm.expectRevert();
+    irm.setBotRoleAdmin();
+
+    vm.prank(admin);
+    irm.setBotRoleAdmin();
+    assertEq(irm.getRoleAdmin(BOT), MANAGER);
+
+    // after: MANAGER rotates the BOT key, DEFAULT_ADMIN no longer can
+    vm.startPrank(manager);
+    irm.revokeRole(BOT, bot);
+    irm.grantRole(BOT, newBot);
+    vm.stopPrank();
+    assertFalse(irm.hasRole(BOT, bot));
+    assertTrue(irm.hasRole(BOT, newBot));
+
+    vm.prank(admin);
+    vm.expectRevert();
+    irm.grantRole(BOT, bot);
+  }
+
+  /// @dev Resets the BOT role admin to DEFAULT_ADMIN_ROLE, as on proxies deployed before initialize set it.
+  ///      OZ v5 AccessControl keeps RoleData in an ERC-7201 namespace; adminRole is the slot after hasRole.
+  function _resetBotRoleAdmin(address target) internal {
+    bytes32 accessControlStorage = 0x02dd7bc7dec4dceedda775e58dd541e08a116c6c53815c0bd028192f7b626800;
+    bytes32 roleDataSlot = keccak256(abi.encode(BOT, accessControlStorage));
+    vm.store(target, bytes32(uint256(roleDataSlot) + 1), bytes32(0));
+  }
+
+  function testUpgradeAcceptsSameMoolah() external {
+    InterestRateModel implementation = new InterestRateModel(address(this));
+    address upgrader = makeAddr("admin");
+
+    vm.expectEmit(true, false, false, false, address(irm));
+    emit IERC1967.Upgraded(address(implementation));
+    vm.prank(upgrader);
+    irm.upgradeToAndCall(address(implementation), "");
+  }
+
+  function testUpgradeRejectsDifferentMoolah() external {
+    InterestRateModel implementation = new InterestRateModel(makeAddr("otherMoolah"));
+    address upgrader = makeAddr("admin");
+
+    vm.expectRevert(ErrorsLib.MoolahMismatch.selector);
+    vm.prank(upgrader);
+    irm.upgradeToAndCall(address(implementation), "");
+  }
 
   function testDeployment() public {
     vm.expectRevert(bytes(ErrorsLib.ZERO_ADDRESS));
@@ -444,6 +512,12 @@ contract InterestRateModelTest is Test {
     assertGe(ConstantsLib.INITIAL_RATE_AT_TARGET, ConstantsLib.MIN_RATE_AT_TARGET, "initialRateAtTarget too small");
     assertLe(ConstantsLib.INITIAL_RATE_AT_TARGET, ConstantsLib.MAX_RATE_AT_TARGET, "initialRateAtTarget too large");
     assertEq(ConstantsLib.DEFAULT_RATE_CAP, uint256(0.3 ether) / 365 days, "default cap should be 30%");
+    assertEq(
+      ConstantsLib.MAX_RATE_CAP / 4,
+      uint256(ConstantsLib.MAX_RATE_AT_TARGET),
+      "max cap should preserve the maximum rate at target"
+    );
+    assertLe(ConstantsLib.DEFAULT_RATE_CAP, ConstantsLib.MAX_RATE_CAP, "default cap exceeds max cap");
   }
 
   /* HELPERS */
@@ -530,7 +604,7 @@ contract InterestRateModelTest is Test {
   }
 
   function testBorrowRateUpdateRateAtTargetFloorLessThanCap() public {
-    uint256 cap = uint256(16 ether) / 365 days;
+    uint256 cap = ConstantsLib.MAX_RATE_CAP;
     uint256 floor = uint256(0.1 ether) / 365 days;
     Market memory market;
 
@@ -541,5 +615,69 @@ contract InterestRateModelTest is Test {
     Id id = marketParams.id();
     irm.borrowRate(marketParams, market);
     assertEq(irm.rateAtTarget(id), int256(floor * 4), "initial rateAtTarget");
+  }
+
+  function testUpdateRateCapExceedsMaxReverts(Id id, uint256 newCap) public {
+    newCap = bound(newCap, ConstantsLib.MAX_RATE_CAP + 1, type(uint256).max);
+    vm.prank(makeAddr("bot"));
+    vm.expectRevert(bytes("invalid rate cap"));
+    irm.updateRateCap(id, newCap);
+  }
+
+  function testUpdateRateCapAndFloorAtMaxBound() public {
+    Id id = marketParams.id();
+    Market memory market;
+    market.totalSupplyAssets = 10 ether;
+    market.totalBorrowAssets = 10 ether;
+
+    vm.startPrank(makeAddr("bot"));
+    uint256 operationalCap = 253_678_335_870; // 800% APR in wei/s
+    irm.updateRateCap(id, operationalCap);
+    assertEq(irm.rateCap(id), operationalCap);
+
+    vm.expectRevert(bytes("invalid rate cap"));
+    irm.updateRateCap(id, operationalCap + 1);
+
+    vm.expectRevert(bytes("invalid rate floor vs cap"));
+    irm.updateRateFloor(id, ConstantsLib.MAX_RATE_CAP + 1);
+
+    irm.updateRateFloor(id, ConstantsLib.MAX_RATE_CAP);
+    assertEq(irm.rateFloor(id), ConstantsLib.MAX_RATE_CAP);
+    vm.stopPrank();
+
+    uint256 rateView = irm.borrowRateView(marketParams, market);
+    uint256 rate = irm.borrowRate(marketParams, market);
+    assertEq(rateView, ConstantsLib.MAX_RATE_CAP);
+    assertEq(rate, ConstantsLib.MAX_RATE_CAP);
+    assertEq(irm.rateAtTarget(id), int256(ConstantsLib.MAX_RATE_CAP) / 4);
+  }
+
+  function testBorrowRateClampsLegacyExcessiveCapAndFloor() public {
+    Id id = marketParams.id();
+    Market memory market;
+    market.totalSupplyAssets = 10 ether;
+    market.totalBorrowAssets = 10 ether;
+
+    // Simulate pre-upgrade storage with an unbounded rateCap (2^255) and rateFloor (> int256.max / 4).
+    // Storage layout: slot 0 = rateAtTarget, slot 1 = rateCap, slot 2 = minCap, slot 3 = rateFloor.
+    bytes32 capSlot = keccak256(abi.encode(id, uint256(1)));
+    bytes32 floorSlot = keccak256(abi.encode(id, uint256(3)));
+    vm.store(address(irm), capSlot, bytes32(uint256(1) << 255));
+    vm.store(address(irm), floorSlot, bytes32(uint256(type(int256).max)));
+
+    assertEq(irm.rateCap(id), uint256(1) << 255);
+    assertEq(irm.rateFloor(id), uint256(type(int256).max));
+
+    // Read-time clamping prevents negative rateAtTarget wrap and signed overflow.
+    uint256 rateView = irm.borrowRateView(marketParams, market);
+    uint256 rate = irm.borrowRate(marketParams, market);
+    assertEq(rateView, ConstantsLib.MAX_RATE_CAP);
+    assertEq(rate, ConstantsLib.MAX_RATE_CAP);
+    assertEq(irm.rateAtTarget(id), int256(ConstantsLib.MAX_RATE_CAP) / 4);
+
+    // updateRateFloor is also bounded by MAX_RATE_CAP even when stored rateCap exceeds it.
+    vm.prank(makeAddr("bot"));
+    vm.expectRevert(bytes("invalid rate floor vs cap"));
+    irm.updateRateFloor(id, ConstantsLib.MAX_RATE_CAP + 1);
   }
 }

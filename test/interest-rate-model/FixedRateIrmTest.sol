@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
 
+import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import "forge-std/Test.sol";
 
@@ -27,9 +28,65 @@ contract FixedRateIrmTest is Test {
 
     fixedRateIrm = FixedRateIrm(address(proxy));
 
-    vm.startPrank(admin);
+    vm.startPrank(manager);
     fixedRateIrm.grantRole(fixedRateIrm.BOT(), bot);
     vm.stopPrank();
+  }
+
+  function testInitializeSetsBotRoleAdmin() external view {
+    assertEq(fixedRateIrm.getRoleAdmin(fixedRateIrm.BOT()), fixedRateIrm.MANAGER());
+  }
+
+  function testSetBotRoleAdmin() external {
+    bytes32 botRole = fixedRateIrm.BOT();
+    bytes32 managerRole = fixedRateIrm.MANAGER();
+    address newBot = makeAddr("newBot");
+
+    // simulate a proxy initialized before initialize set the BOT role admin
+    _resetBotRoleAdmin(address(fixedRateIrm), botRole);
+    assertEq(fixedRateIrm.getRoleAdmin(botRole), bytes32(0));
+
+    // before: only DEFAULT_ADMIN manages BOT
+    vm.prank(manager);
+    vm.expectRevert();
+    fixedRateIrm.grantRole(botRole, newBot);
+
+    vm.prank(manager);
+    vm.expectRevert();
+    fixedRateIrm.setBotRoleAdmin();
+
+    vm.prank(admin);
+    fixedRateIrm.setBotRoleAdmin();
+    assertEq(fixedRateIrm.getRoleAdmin(botRole), managerRole);
+
+    // after: MANAGER rotates the BOT key, DEFAULT_ADMIN no longer can
+    vm.startPrank(manager);
+    fixedRateIrm.revokeRole(botRole, bot);
+    fixedRateIrm.grantRole(botRole, newBot);
+    vm.stopPrank();
+    assertFalse(fixedRateIrm.hasRole(botRole, bot));
+    assertTrue(fixedRateIrm.hasRole(botRole, newBot));
+
+    vm.prank(admin);
+    vm.expectRevert();
+    fixedRateIrm.grantRole(botRole, bot);
+  }
+
+  function testUpgradeAcceptsSameMoolah() external {
+    FixedRateIrm implementation = new FixedRateIrm(address(this));
+
+    vm.expectEmit(true, false, false, false, address(fixedRateIrm));
+    emit IERC1967.Upgraded(address(implementation));
+    vm.prank(admin);
+    fixedRateIrm.upgradeToAndCall(address(implementation), "");
+  }
+
+  function testUpgradeRejectsDifferentMoolah() external {
+    FixedRateIrm implementation = new FixedRateIrm(makeAddr("otherMoolah"));
+
+    vm.expectRevert(ErrorsLib.MoolahMismatch.selector);
+    vm.prank(admin);
+    fixedRateIrm.upgradeToAndCall(address(implementation), "");
   }
 
   function testSetBorrowRate(Id id, int256 newBorrowRate) external {
@@ -144,6 +201,72 @@ contract FixedRateIrmTest is Test {
     vm.stopPrank();
 
     assertEq(fixedRateIrm.borrowRateView(marketPrams, market), uint256(newBorrowRate));
+  }
+
+  function testSetBorrowRateRespectsMinCap(MarketParams memory marketParams, Market memory market) external {
+    Id id = marketParams.id();
+    uint256 lowCap = uint256(0.1 ether) / uint256(365 days);
+    uint256 higherMinCap = uint256(0.2 ether) / uint256(365 days);
+    uint256 midRate = uint256(0.15 ether) / uint256(365 days);
+
+    vm.prank(bot);
+    fixedRateIrm.updateRateCap(id, lowCap);
+
+    vm.prank(manager);
+    fixedRateIrm.updateMinCap(higherMinCap);
+
+    vm.startPrank(bot);
+    // Floor above raw rateCap but <= minCap is valid under effective cap.
+    fixedRateIrm.updateRateFloor(id, midRate);
+
+    // setBorrowRate must allow rates up to effective cap (minCap), not revert against raw rateCap.
+    fixedRateIrm.setBorrowRate(id, int256(midRate));
+    assertEq(fixedRateIrm.borrowRateView(marketParams, market), midRate);
+
+    fixedRateIrm.setBorrowRate(id, int256(higherMinCap));
+    assertEq(fixedRateIrm.borrowRateView(marketParams, market), higherMinCap);
+
+    vm.expectRevert(bytes("rate exceeds cap"));
+    fixedRateIrm.setBorrowRate(id, int256(higherMinCap) + 1);
+    vm.stopPrank();
+  }
+
+  function testBorrowRateViewClampsFloorToCapAfterMinCapLowered(
+    MarketParams memory marketParams,
+    Market memory market
+  ) external {
+    Id id = marketParams.id();
+    uint256 lowCap = uint256(0.1 ether) / uint256(365 days);
+    uint256 higherMinCap = uint256(0.2 ether) / uint256(365 days);
+    uint256 midRate = uint256(0.15 ether) / uint256(365 days);
+
+    vm.prank(bot);
+    fixedRateIrm.updateRateCap(id, lowCap);
+
+    vm.prank(manager);
+    fixedRateIrm.updateMinCap(higherMinCap);
+
+    // floor above the raw rateCap is accepted while minCap lifts the effective cap
+    vm.startPrank(bot);
+    fixedRateIrm.updateRateFloor(id, midRate);
+    fixedRateIrm.setBorrowRate(id, int256(midRate));
+    vm.stopPrank();
+
+    // lowering minCap drops the effective cap back to rateCap, now below the stored floor
+    vm.prank(manager);
+    fixedRateIrm.updateMinCap(1);
+    assertGt(fixedRateIrm.rateFloor(id), lowCap);
+
+    // the floor is clamped to the cap, matching InterestRateModel
+    assertEq(fixedRateIrm.borrowRateView(marketParams, market), lowCap);
+  }
+
+  /// @dev Resets the BOT role admin to DEFAULT_ADMIN_ROLE, as on proxies deployed before initialize set it.
+  ///      OZ v5 AccessControl keeps RoleData in an ERC-7201 namespace; adminRole is the slot after hasRole.
+  function _resetBotRoleAdmin(address target, bytes32 botRole) internal {
+    bytes32 accessControlStorage = 0x02dd7bc7dec4dceedda775e58dd541e08a116c6c53815c0bd028192f7b626800;
+    bytes32 roleDataSlot = keccak256(abi.encode(botRole, accessControlStorage));
+    vm.store(target, bytes32(uint256(roleDataSlot) + 1), bytes32(0));
   }
 
   /* MOOLAH STUB */

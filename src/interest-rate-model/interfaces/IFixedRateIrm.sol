@@ -24,7 +24,6 @@ interface IFixedRateIrm is IIrm {
 
   /// @notice Sets the borrow rate for a market.
   /// @dev A rate can only be set or updated by manager.
-  /// @dev Reverts on not set rate, so the rate has to be set before the market creation.
   /// @dev As interest are rounded down in Moolah, for markets with a low total borrow, setting a rate too low could
   /// prevent interest from accruing if interactions are frequent.
   function setBorrowRate(Id id, int256 newBorrowRate) external;
