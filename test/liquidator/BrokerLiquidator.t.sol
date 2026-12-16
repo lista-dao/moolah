@@ -573,9 +573,6 @@ contract BrokerLiquidatorTest is BaseTest {
     vm.expectRevert(BrokerLiquidator.InsufficientRepayment.selector);
     brokerLiquidator.keeperLiquidate(id, address(1), 1, 0, type(uint256).max);
   }
-
-  // ==================== sellBNB ====================
-
 }
 
 /// @dev Minimal mock broker that returns a MARKET_ID for whitelist validation
