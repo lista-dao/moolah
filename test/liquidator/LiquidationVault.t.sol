@@ -226,6 +226,19 @@ contract LiquidationVaultTest is Test {
     );
   }
 
+  function test_setMaxSwapLossBp_cappedAtTenPercent() public {
+    uint256 cap = vault.MAX_SWAP_LOSS_BP();
+    assertEq(cap, 100_000);
+
+    vm.startPrank(manager);
+    vault.setMaxSwapLossBp(cap);
+    assertEq(vault.maxSwapLossBp(), cap);
+
+    vm.expectRevert(LiquidationVault.InvalidParam.selector);
+    vault.setMaxSwapLossBp(cap + 1);
+    vm.stopPrank();
+  }
+
   function test_sellToken_dailyLossCapAndReset() public {
     // Tighten the daily cap so two 3% losses breach it.
     vm.prank(manager);

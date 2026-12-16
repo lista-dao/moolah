@@ -171,16 +171,6 @@ contract LiquidatorAuditTest is Test {
 
     vm.startPrank(LIQUIDATOR);
     vm.expectRevert(abi.encodeWithSelector(NotWhitelisted.selector));
-    liquidator.sellToken(
-      address(fakePair),
-      address(collateralToken),
-      address(loanToken),
-      100 ether,
-      0,
-      abi.encodeWithSelector(ERC20Mock.approve.selector, LIQUIDATOR, type(uint256).max)
-    );
-
-    vm.expectRevert(abi.encodeWithSelector(NotWhitelisted.selector));
     liquidator.flashLiquidate(
       Id.unwrap(id),
       BORROWER,

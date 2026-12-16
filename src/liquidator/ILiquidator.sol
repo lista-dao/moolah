@@ -31,23 +31,6 @@ interface ILiquidator {
 
   function liquidate(bytes32 id, address borrower, uint256 seizedAssets, uint256 repaidShares) external;
 
-  function sellToken(
-    address pair,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external;
-
-  function sellBNB(
-    address pair,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external;
-
   function setTokenWhitelist(address token, bool status) external;
 
   function setMarketWhitelist(bytes32 id, bool status) external;

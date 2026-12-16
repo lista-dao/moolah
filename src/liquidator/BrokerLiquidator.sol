@@ -24,7 +24,6 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   string internal constant ZERO_ADDRESS = "zero address";
   error NoProfit();
   error OnlyBroker();
-  error ExceedAmount();
   error WhitelistSameStatus();
   error NotWhitelisted();
   error SwapFailed();
@@ -90,7 +89,6 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   event TokenWhitelistChanged(address indexed token, bool added);
   event MarketWhitelistChanged(bytes32 id, address broker, bool added);
   event PairWhitelistChanged(address pair, bool added);
-  event SellToken(address pair, address tokenIn, address tokenOut, uint256 amountIn, uint256 amountOutMin);
   event SmartProvidersChanged(address provider, bool added);
   event V3ProvidersChanged(address provider, bool added);
   event FundSourceChanged(address indexed oldFundSource, address indexed newFundSource);
@@ -317,82 +315,6 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     require(pairWhitelist[pair] != status, WhitelistSameStatus());
     pairWhitelist[pair] = status;
     emit PairWhitelistChanged(pair, status);
-  }
-
-  /// @dev sell tokens.
-  /// @param pair The address of the pair.
-  /// @param tokenIn The address of the input token.
-  /// @param tokenOut The address of the output token.
-  /// @param amountIn The amount to sell.
-  /// @param amountOutMin The minimum amount to receive.
-  /// @param swapData The swap data.
-  function sellToken(
-    address pair,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external onlyRole(BOT) whenNotPaused nonReentrant {
-    require(tokenWhitelist[tokenIn], NotWhitelisted());
-    require(tokenWhitelist[tokenOut], NotWhitelisted());
-    require(pairWhitelist[pair], NotWhitelisted());
-    require(amountIn > 0, "amountIn zero");
-
-    require(SafeTransferLib.balanceOf(tokenIn, address(this)) >= amountIn, ExceedAmount());
-
-    uint256 beforeTokenIn = SafeTransferLib.balanceOf(tokenIn, address(this));
-    uint256 beforeTokenOut = SafeTransferLib.balanceOf(tokenOut, address(this));
-
-    SafeTransferLib.safeApprove(tokenIn, pair, amountIn);
-    (bool success, ) = pair.call(swapData);
-    require(success, SwapFailed());
-
-    uint256 actualAmountIn = beforeTokenIn - SafeTransferLib.balanceOf(tokenIn, address(this));
-    uint256 actualAmountOut = SafeTransferLib.balanceOf(tokenOut, address(this)) - beforeTokenOut;
-
-    require(actualAmountIn <= amountIn, ExceedAmount());
-    require(actualAmountOut >= amountOutMin, NoProfit());
-
-    // reset allowance to zero
-    SafeTransferLib.safeApprove(tokenIn, pair, 0);
-
-    emit SellToken(pair, tokenIn, tokenOut, actualAmountIn, actualAmountOut);
-  }
-
-  /// @dev sell native BNB for a token.
-  /// @param pair The address of the pair.
-  /// @param tokenOut The address of the output token.
-  /// @param amountIn The amount of BNB to sell.
-  /// @param amountOutMin The minimum amount to receive.
-  /// @param swapData The swap data.
-  function sellBNB(
-    address pair,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external onlyRole(BOT) whenNotPaused nonReentrant {
-    require(tokenWhitelist[BNB_ADDRESS], NotWhitelisted());
-    require(tokenWhitelist[tokenOut], NotWhitelisted());
-    require(pairWhitelist[pair], NotWhitelisted());
-    require(amountIn > 0, "amountIn zero");
-
-    require(address(this).balance >= amountIn, ExceedAmount());
-
-    uint256 beforeTokenIn = address(this).balance;
-    uint256 beforeTokenOut = SafeTransferLib.balanceOf(tokenOut, address(this));
-
-    (bool success, ) = pair.call{ value: amountIn }(swapData);
-    require(success, SwapFailed());
-
-    uint256 actualAmountIn = beforeTokenIn - address(this).balance;
-    uint256 actualAmountOut = SafeTransferLib.balanceOf(tokenOut, address(this)) - beforeTokenOut;
-
-    require(actualAmountIn <= amountIn, ExceedAmount());
-    require(actualAmountOut >= amountOutMin, NoProfit());
-
-    emit SellToken(pair, BNB_ADDRESS, tokenOut, actualAmountIn, actualAmountOut);
   }
 
   /// @dev flash liquidates a position.

@@ -22,7 +22,9 @@ import "./Interface.sol";
  *   2. flashLiquidate()     — callback-based: in onMoolahLiquidate, optionally redeem
  *                             V3 shares → TOKEN0 / TOKEN1, swap to loanToken, repay.
  *   3. redeemV3Shares()     — standalone: redeem shares held by this contract.
- *   4. sellToken/sellBNB()  — swap any token/BNB held by this contract (e.g. post-redeem).
+ *
+ *   Tokens left here are not sold here: they reflow to the LiquidationVault, which sells them
+ *   under its oracle loss guard.
  *
  *   PAUSER can halt all of the above in one call (pause); MANAGER resumes (unpause).
  *   PausableUpgradeable (OZ v5) uses an ERC-7201 namespaced slot, so no existing storage moves.
@@ -39,7 +41,6 @@ contract V3Liquidator is
 
   error NoProfit();
   error OnlyMoolah();
-  error ExceedAmount();
   error WhitelistSameStatus();
   error NotWhitelisted();
   error SwapFailed();
@@ -92,14 +93,6 @@ contract V3Liquidator is
   event FundSourceChanged(address indexed oldFundSource, address indexed newFundSource);
   event FundReflowed(address indexed token, uint256 amount);
   event ReflowBlacklistChanged(address indexed token, bool blacklisted);
-  event SellToken(
-    address indexed pair,
-    address spender,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 actualAmountOut
-  );
   event V3Liquidation(
     bytes32 indexed id,
     address indexed v3Provider,
@@ -466,64 +459,6 @@ contract V3Liquidator is
     }
   }
 
-  /* ─────────────────────── sell tokens ────────────────────────────── */
-
-  /// @notice Sell an ERC-20 token (pair == spender).
-  function sellToken(
-    address pair,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external nonReentrant whenNotPaused onlyRole(BOT) {
-    _sellToken(pair, pair, tokenIn, tokenOut, amountIn, amountOutMin, swapData);
-  }
-
-  /// @notice Sell an ERC-20 token with separate pair and spender (e.g. DEX aggregator).
-  function sellToken(
-    address pair,
-    address spender,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external nonReentrant whenNotPaused onlyRole(BOT) {
-    require(pair != spender, "pair and spender cannot be same address");
-    require(pairWhitelist[spender], NotWhitelisted());
-    _sellToken(pair, spender, tokenIn, tokenOut, amountIn, amountOutMin, swapData);
-  }
-
-  /// @notice Sell native BNB held by this contract.
-  function sellBNB(
-    address pair,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external nonReentrant whenNotPaused onlyRole(BOT) {
-    require(tokenWhitelist[BNB_ADDRESS], NotWhitelisted());
-    require(tokenWhitelist[tokenOut], NotWhitelisted());
-    require(pairWhitelist[pair], NotWhitelisted());
-    require(amountIn > 0, "amountIn zero");
-    require(address(this).balance >= amountIn, ExceedAmount());
-
-    uint256 beforeIn = address(this).balance;
-    uint256 beforeOut = tokenOut.balanceOf(address(this));
-
-    (bool success, ) = pair.call{ value: amountIn }(swapData);
-    require(success, SwapFailed());
-
-    uint256 actualIn = beforeIn - address(this).balance;
-    uint256 actualOut = tokenOut.balanceOf(address(this)) - beforeOut;
-
-    require(actualIn <= amountIn, ExceedAmount());
-    require(actualOut >= amountOutMin, NoProfit());
-
-    emit SellToken(pair, pair, BNB_ADDRESS, tokenOut, actualIn, actualOut);
-  }
-
   /* ──────────────────── Moolah callback ───────────────────────────── */
 
   /**
@@ -659,39 +594,6 @@ contract V3Liquidator is
       require(ok, SwapFailed());
       token.safeApprove(spender, 0);
     }
-  }
-
-  function _sellToken(
-    address pair,
-    address spender,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) private {
-    require(tokenWhitelist[tokenIn], NotWhitelisted());
-    require(tokenWhitelist[tokenOut], NotWhitelisted());
-    require(pairWhitelist[pair], NotWhitelisted());
-    require(amountIn > 0, "amountIn zero");
-    require(tokenIn.balanceOf(address(this)) >= amountIn, ExceedAmount());
-
-    uint256 beforeIn = tokenIn.balanceOf(address(this));
-    uint256 beforeOut = tokenOut.balanceOf(address(this));
-
-    tokenIn.safeApprove(spender, amountIn);
-    (bool success, ) = pair.call(swapData);
-    require(success, SwapFailed());
-
-    uint256 actualIn = beforeIn - tokenIn.balanceOf(address(this));
-    uint256 actualOut = tokenOut.balanceOf(address(this)) - beforeOut;
-
-    require(actualIn <= amountIn, ExceedAmount());
-    require(actualOut >= amountOutMin, NoProfit());
-
-    tokenIn.safeApprove(spender, 0);
-
-    emit SellToken(pair, spender, tokenIn, tokenOut, actualIn, actualOut);
   }
 
   /// @dev Validates that both pair and spender (when non-zero) are in the pair whitelist.

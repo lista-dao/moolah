@@ -7,7 +7,6 @@ import { BrokerLiquidator, IBrokerLiquidator } from "liquidator/BrokerLiquidator
 import { MarketParamsLib, MarketParams, Id } from "moolah/libraries/MarketParamsLib.sol";
 import { MockSmartProvider } from "./mocks/MockSmartProvider.sol";
 import { MockStableSwapLPCollateral } from "./mocks/MockStableSwapLPCollateral.sol";
-import { MockOneInch } from "./mocks/MockOneInch.sol";
 
 contract BrokerLiquidatorTest is BaseTest {
   using MarketParamsLib for MarketParams;
@@ -577,63 +576,6 @@ contract BrokerLiquidatorTest is BaseTest {
 
   // ==================== sellBNB ====================
 
-  function testSellBNB() public {
-    MockOneInch mockDex = new MockOneInch();
-    address BNB_ADDRESS = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
-
-    // Whitelist BNB, loanToken, and the pair
-    vm.startPrank(MANAGER_ADDR);
-    brokerLiquidator.setTokenWhitelist(BNB_ADDRESS, true);
-    brokerLiquidator.setTokenWhitelist(address(loanToken), true);
-    brokerLiquidator.setPairWhitelist(address(mockDex), true);
-    vm.stopPrank();
-
-    // Fund the liquidator with BNB
-    uint256 amountIn = 1 ether;
-    uint256 amountOutMin = 2000e18;
-    deal(address(brokerLiquidator), amountIn);
-
-    bytes memory swapData = abi.encodeWithSelector(
-      mockDex.swap.selector,
-      BNB_ADDRESS,
-      address(loanToken),
-      amountIn,
-      amountOutMin
-    );
-
-    vm.prank(BOT);
-    brokerLiquidator.sellBNB(address(mockDex), address(loanToken), amountIn, amountOutMin, swapData);
-
-    assertEq(address(brokerLiquidator).balance, 0);
-    assertEq(loanToken.balanceOf(address(brokerLiquidator)), amountOutMin);
-  }
-
-  function testSellBNBRevertsIfNotBot() public {
-    vm.prank(MANAGER_ADDR);
-    vm.expectRevert();
-    brokerLiquidator.sellBNB(address(1), address(loanToken), 1 ether, 0, "");
-  }
-
-  function testSellBNBRevertsIfBNBNotWhitelisted() public {
-    vm.prank(BOT);
-    vm.expectRevert(BrokerLiquidator.NotWhitelisted.selector);
-    brokerLiquidator.sellBNB(address(1), address(loanToken), 1 ether, 0, "");
-  }
-
-  function testSellBNBRevertsIfInsufficientBalance() public {
-    address BNB_ADDRESS = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
-
-    vm.startPrank(MANAGER_ADDR);
-    brokerLiquidator.setTokenWhitelist(BNB_ADDRESS, true);
-    brokerLiquidator.setTokenWhitelist(address(loanToken), true);
-    brokerLiquidator.setPairWhitelist(address(1), true);
-    vm.stopPrank();
-
-    // No BNB in contract
-    vm.prank(BOT);
-    vm.expectRevert(BrokerLiquidator.ExceedAmount.selector);
-    brokerLiquidator.sellBNB(address(1), address(loanToken), 1 ether, 0, "");
-  }
 }
 
 /// @dev Minimal mock broker that returns a MARKET_ID for whitelist validation
