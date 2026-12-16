@@ -7,7 +7,6 @@ import { BrokerLiquidator, IBrokerLiquidator } from "liquidator/BrokerLiquidator
 import { MarketParamsLib, MarketParams, Id } from "moolah/libraries/MarketParamsLib.sol";
 import { MockSmartProvider } from "./mocks/MockSmartProvider.sol";
 import { MockStableSwapLPCollateral } from "./mocks/MockStableSwapLPCollateral.sol";
-import { MockOneInch } from "./mocks/MockOneInch.sol";
 
 contract BrokerLiquidatorTest is BaseTest {
   using MarketParamsLib for MarketParams;
@@ -259,8 +258,8 @@ contract BrokerLiquidatorTest is BaseTest {
   /// @dev The V3 flash callback takes nothing on the broker's word: the provider must be listed and be
   ///      the collateral of the broker's market, the loan token its loan token, the pairs whitelisted.
   function testV3CallbackRejectsUntrustedData() public {
-    MockBrokerForLiquidation mockBroker = new MockBrokerForLiquidation(marketParams.id());
-    _registerMarket(marketParams, address(mockBroker));
+    MockForgingBroker mockBroker = new MockForgingBroker(marketParams.id());
+    bytes32 id = _registerMarket(marketParams, address(mockBroker));
     address[] memory providers = new address[](1);
     providers[0] = marketParams.collateralToken;
     vm.prank(MANAGER_ADDR);
@@ -272,24 +271,60 @@ contract BrokerLiquidatorTest is BaseTest {
     // a provider that is not listed
     d.smartProvider = makeAddr("fakeProvider");
     d.loanToken = marketParams.loanToken;
-    _expectV3CallbackRejected(address(mockBroker), d);
+    _expectV3CallbackRejected(id, mockBroker, d);
 
     // the market's provider, but another loan token
     d.smartProvider = marketParams.collateralToken;
     d.loanToken = makeAddr("otherLoanToken");
-    _expectV3CallbackRejected(address(mockBroker), d);
+    _expectV3CallbackRejected(id, mockBroker, d);
 
     // the market's provider and loan token, but a pair that is not whitelisted
     d.loanToken = marketParams.loanToken;
     d.token0Pair = makeAddr("unlistedPair");
-    _expectV3CallbackRejected(address(mockBroker), d);
+    _expectV3CallbackRejected(id, mockBroker, d);
   }
 
-  function _expectV3CallbackRejected(address broker, IBrokerLiquidator.MoolahLiquidateData memory d) internal {
-    bytes memory data = abi.encode(d);
-    vm.prank(broker);
+  /// @dev The callback is only reachable from inside a liquidation, so the broker forges it there.
+  function _expectV3CallbackRejected(
+    bytes32 id,
+    MockForgingBroker broker,
+    IBrokerLiquidator.MoolahLiquidateData memory d
+  ) internal {
+    broker.setForged(abi.encode(d));
+    vm.prank(BOT);
     vm.expectRevert(BrokerLiquidator.NotWhitelisted.selector);
-    brokerLiquidator.onMoolahLiquidate(0, data);
+    brokerLiquidator.liquidateV3Collateral(id, address(1), 1, 0, 0, 0);
+  }
+
+  /// @dev A registered broker cannot call the callback on its own to have a repayment funded and approved.
+  function testCallbackRevertsOutsideLiquidation() public {
+    ERC20Mock loan = new ERC20Mock();
+    (, MockCallbackBroker broker, ) = _setupCallbackMarket(loan);
+
+    IBrokerLiquidator.MoolahLiquidateData memory d;
+    d.loanToken = address(loan);
+    d.collateralToken = address(collateralToken);
+    bytes memory data = abi.encode(d);
+
+    vm.prank(address(broker));
+    vm.expectRevert(BrokerLiquidator.OnlyBroker.selector);
+    brokerLiquidator.onMoolahLiquidate(500 ether, data);
+
+    assertEq(loan.allowance(address(brokerLiquidator), address(broker)), 0, "broker was approved");
+  }
+
+  /// @dev During a liquidation, only the broker being liquidated may call back, not another registered one.
+  function testCallbackRevertsForAnotherRegisteredBroker() public {
+    ERC20Mock loan = new ERC20Mock();
+    (bytes32 id, MockCallbackBroker broker, address keeper) = _setupCallbackMarket(loan);
+
+    MockIntruderBroker intruder = new MockIntruderBroker(marketParams.id(), address(brokerLiquidator));
+    _registerMarket(marketParams, address(intruder));
+    broker.setIntruder(address(intruder));
+
+    vm.prank(keeper);
+    vm.expectRevert(BrokerLiquidator.OnlyBroker.selector);
+    brokerLiquidator.keeperLiquidate(id, address(1), 1, 0, type(uint256).max);
   }
 
   // ==================== _isSmartCollateral (via liquidate) ====================
@@ -538,66 +573,6 @@ contract BrokerLiquidatorTest is BaseTest {
     vm.expectRevert(BrokerLiquidator.InsufficientRepayment.selector);
     brokerLiquidator.keeperLiquidate(id, address(1), 1, 0, type(uint256).max);
   }
-
-  // ==================== sellBNB ====================
-
-  function testSellBNB() public {
-    MockOneInch mockDex = new MockOneInch();
-    address BNB_ADDRESS = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
-
-    // Whitelist BNB, loanToken, and the pair
-    vm.startPrank(MANAGER_ADDR);
-    brokerLiquidator.setTokenWhitelist(BNB_ADDRESS, true);
-    brokerLiquidator.setTokenWhitelist(address(loanToken), true);
-    brokerLiquidator.setPairWhitelist(address(mockDex), true);
-    vm.stopPrank();
-
-    // Fund the liquidator with BNB
-    uint256 amountIn = 1 ether;
-    uint256 amountOutMin = 2000e18;
-    deal(address(brokerLiquidator), amountIn);
-
-    bytes memory swapData = abi.encodeWithSelector(
-      mockDex.swap.selector,
-      BNB_ADDRESS,
-      address(loanToken),
-      amountIn,
-      amountOutMin
-    );
-
-    vm.prank(BOT);
-    brokerLiquidator.sellBNB(address(mockDex), address(loanToken), amountIn, amountOutMin, swapData);
-
-    assertEq(address(brokerLiquidator).balance, 0);
-    assertEq(loanToken.balanceOf(address(brokerLiquidator)), amountOutMin);
-  }
-
-  function testSellBNBRevertsIfNotBot() public {
-    vm.prank(MANAGER_ADDR);
-    vm.expectRevert();
-    brokerLiquidator.sellBNB(address(1), address(loanToken), 1 ether, 0, "");
-  }
-
-  function testSellBNBRevertsIfBNBNotWhitelisted() public {
-    vm.prank(BOT);
-    vm.expectRevert(BrokerLiquidator.NotWhitelisted.selector);
-    brokerLiquidator.sellBNB(address(1), address(loanToken), 1 ether, 0, "");
-  }
-
-  function testSellBNBRevertsIfInsufficientBalance() public {
-    address BNB_ADDRESS = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
-
-    vm.startPrank(MANAGER_ADDR);
-    brokerLiquidator.setTokenWhitelist(BNB_ADDRESS, true);
-    brokerLiquidator.setTokenWhitelist(address(loanToken), true);
-    brokerLiquidator.setPairWhitelist(address(1), true);
-    vm.stopPrank();
-
-    // No BNB in contract
-    vm.prank(BOT);
-    vm.expectRevert(BrokerLiquidator.ExceedAmount.selector);
-    brokerLiquidator.sellBNB(address(1), address(loanToken), 1 ether, 0, "");
-  }
 }
 
 /// @dev Minimal mock broker that returns a MARKET_ID for whitelist validation
@@ -613,6 +588,41 @@ contract MockBrokerForLiquidation {
   }
 }
 
+/// @dev Broker that answers liquidate with callback data of its own instead of the liquidator's.
+contract MockForgingBroker {
+  Id public immutable MARKET_ID;
+  bytes public forged;
+
+  constructor(Id _marketId) {
+    MARKET_ID = _marketId;
+  }
+
+  function setForged(bytes calldata _forged) external {
+    forged = _forged;
+  }
+
+  function liquidate(MarketParams memory, address, uint256, uint256, bytes calldata) external {
+    ILiquidateCallback(msg.sender).onMoolahLiquidate(0, forged);
+  }
+}
+
+/// @dev Broker registered on another market that calls the callback while a different broker is liquidated.
+contract MockIntruderBroker {
+  Id public immutable MARKET_ID;
+  address public immutable liquidator;
+
+  constructor(Id _marketId, address _liquidator) {
+    MARKET_ID = _marketId;
+    liquidator = _liquidator;
+  }
+
+  function intrude(address, address loan) external {
+    IBrokerLiquidator.MoolahLiquidateData memory d;
+    d.loanToken = loan;
+    ILiquidateCallback(liquidator).onMoolahLiquidate(1 ether, abi.encode(d));
+  }
+}
+
 interface ILiquidateCallback {
   function onMoolahLiquidate(uint256 repaidAssets, bytes calldata data) external;
 }
@@ -625,6 +635,7 @@ contract MockCallbackBroker {
   address public immutable collateral;
   uint256 public constant SEIZED = 1 ether;
   uint256 public constant REPAID = 100 ether;
+  address public intruder;
 
   constructor(Id _marketId, address _loan, address _collateral) {
     MARKET_ID = _marketId;
@@ -632,8 +643,13 @@ contract MockCallbackBroker {
     collateral = _collateral;
   }
 
+  function setIntruder(address _intruder) external {
+    intruder = _intruder;
+  }
+
   function liquidate(MarketParams memory, address, uint256, uint256, bytes calldata data) external {
     ERC20Mock(collateral).transfer(msg.sender, SEIZED);
+    if (intruder != address(0)) MockIntruderBroker(intruder).intrude(msg.sender, loan);
     ILiquidateCallback(msg.sender).onMoolahLiquidate(REPAID, data);
     ERC20Mock(loan).transferFrom(msg.sender, address(this), REPAID);
   }

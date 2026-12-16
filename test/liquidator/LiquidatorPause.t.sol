@@ -157,12 +157,6 @@ contract LiquidatorPauseTest is BaseTest {
     liquidator.flashLiquidateSmartCollateral(mid, a, a, 1, a, a, "", "", abi.encode(0, 0));
     vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
     liquidator.redeemSmartCollateral(a, 1, 0, 0);
-    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-    liquidator.sellToken(a, a, a, 1, 0, "");
-    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-    liquidator.sellToken(a, a, a, a, 1, 0, "");
-    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-    liquidator.sellBNB(a, a, 1, 0, "");
     vm.stopPrank();
   }
 
@@ -213,10 +207,6 @@ contract LiquidatorPauseTest is BaseTest {
     brokerLiquidator.flashLiquidateSmartCollateral(mid, a, a, 1, a, a, "", "", abi.encode(0, 0));
     vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
     brokerLiquidator.redeemSmartCollateral(a, 1, 0, 0);
-    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-    brokerLiquidator.sellToken(a, a, a, 1, 0, "");
-    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-    brokerLiquidator.sellBNB(a, a, 1, 0, "");
     vm.stopPrank();
 
     // after unpause the pause gate is lifted: the call proceeds to its own whitelist check
@@ -248,12 +238,6 @@ contract LiquidatorPauseTest is BaseTest {
     v3Liquidator.flashLiquidate(mid, a, 1, p);
     vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
     v3Liquidator.redeemV3Shares(a, 1, 0, 0, address(v3Liquidator));
-    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-    v3Liquidator.sellToken(a, a, a, 1, 0, "");
-    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-    v3Liquidator.sellToken(a, a, a, a, 1, 0, "");
-    vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-    v3Liquidator.sellBNB(a, a, 1, 0, "");
     vm.stopPrank();
 
     vm.prank(MANAGER_ADDR);

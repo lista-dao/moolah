@@ -102,52 +102,6 @@ contract LiquidatorTest is BaseTest {
     assertGt(loanToken.balanceOf(address(liquidator)), 0, "loanToken balance");
   }
 
-  function testSellToken() public {
-    uint256 collateralAmount = 1e18;
-    uint256 loanAmount = 1e18;
-    collateralToken.setBalance(address(liquidator), collateralAmount);
-
-    vm.startPrank(BOT);
-    liquidator.sellToken(
-      address(oneInch),
-      address(collateralToken),
-      address(loanToken),
-      collateralAmount,
-      loanAmount,
-      abi.encodeWithSelector(
-        oneInch.swap.selector,
-        address(collateralToken),
-        address(loanToken),
-        collateralAmount,
-        loanAmount
-      )
-    );
-    vm.stopPrank();
-
-    assertEq(loanToken.balanceOf(address(liquidator)), loanAmount, "loanToken balance");
-    assertEq(collateralToken.balanceOf(address(liquidator)), 0, "collateralToken balance");
-    assertEq(collateralToken.allowance(address(liquidator), address(oneInch)), 0, "collateralToken allowance");
-  }
-
-  function testSellBNB() public {
-    uint256 collateralAmount = 1e18;
-    uint256 loanAmount = 1e18;
-    deal(address(liquidator), collateralAmount);
-
-    vm.startPrank(BOT);
-    liquidator.sellBNB(
-      address(oneInch),
-      address(loanToken),
-      collateralAmount,
-      loanAmount,
-      abi.encodeWithSelector(oneInch.swap.selector, BNB_ADDRESS, address(loanToken), collateralAmount, loanAmount)
-    );
-    vm.stopPrank();
-
-    assertEq(loanToken.balanceOf(address(liquidator)), loanAmount, "loanToken balance");
-    assertEq(address(liquidator).balance, 0, "BNB balance");
-  }
-
   function testBatchSetMarketWhitelist() public {
     bytes32[] memory ids = new bytes32[](1);
     ids[0] = Id.unwrap(marketParams.id());

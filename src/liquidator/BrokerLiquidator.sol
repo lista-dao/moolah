@@ -24,7 +24,6 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   string internal constant ZERO_ADDRESS = "zero address";
   error NoProfit();
   error OnlyBroker();
-  error ExceedAmount();
   error WhitelistSameStatus();
   error NotWhitelisted();
   error SwapFailed();
@@ -77,6 +76,9 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   ///      also puts it in reflowBlacklist, which keeps marking the token after a delisting. Storage
   ///      appended.
   mapping(address => bool) public v3Providers;
+  /// @dev The broker being liquidated, set for the duration of the broker's liquidate call. Only this
+  ///      broker may call onMoolahLiquidate. Transient: takes no storage slot.
+  address private transient _activeBroker;
 
   bytes32 public constant MANAGER = keccak256("MANAGER"); // manager role
   bytes32 public constant BOT = keccak256("BOT"); // bot role
@@ -87,7 +89,6 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
   event TokenWhitelistChanged(address indexed token, bool added);
   event MarketWhitelistChanged(bytes32 id, address broker, bool added);
   event PairWhitelistChanged(address pair, bool added);
-  event SellToken(address pair, address tokenIn, address tokenOut, uint256 amountIn, uint256 amountOutMin);
   event SmartProvidersChanged(address provider, bool added);
   event V3ProvidersChanged(address provider, bool added);
   event FundSourceChanged(address indexed oldFundSource, address indexed newFundSource);
@@ -316,82 +317,6 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     emit PairWhitelistChanged(pair, status);
   }
 
-  /// @dev sell tokens.
-  /// @param pair The address of the pair.
-  /// @param tokenIn The address of the input token.
-  /// @param tokenOut The address of the output token.
-  /// @param amountIn The amount to sell.
-  /// @param amountOutMin The minimum amount to receive.
-  /// @param swapData The swap data.
-  function sellToken(
-    address pair,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external onlyRole(BOT) whenNotPaused nonReentrant {
-    require(tokenWhitelist[tokenIn], NotWhitelisted());
-    require(tokenWhitelist[tokenOut], NotWhitelisted());
-    require(pairWhitelist[pair], NotWhitelisted());
-    require(amountIn > 0, "amountIn zero");
-
-    require(SafeTransferLib.balanceOf(tokenIn, address(this)) >= amountIn, ExceedAmount());
-
-    uint256 beforeTokenIn = SafeTransferLib.balanceOf(tokenIn, address(this));
-    uint256 beforeTokenOut = SafeTransferLib.balanceOf(tokenOut, address(this));
-
-    SafeTransferLib.safeApprove(tokenIn, pair, amountIn);
-    (bool success, ) = pair.call(swapData);
-    require(success, SwapFailed());
-
-    uint256 actualAmountIn = beforeTokenIn - SafeTransferLib.balanceOf(tokenIn, address(this));
-    uint256 actualAmountOut = SafeTransferLib.balanceOf(tokenOut, address(this)) - beforeTokenOut;
-
-    require(actualAmountIn <= amountIn, ExceedAmount());
-    require(actualAmountOut >= amountOutMin, NoProfit());
-
-    // reset allowance to zero
-    SafeTransferLib.safeApprove(tokenIn, pair, 0);
-
-    emit SellToken(pair, tokenIn, tokenOut, actualAmountIn, actualAmountOut);
-  }
-
-  /// @dev sell native BNB for a token.
-  /// @param pair The address of the pair.
-  /// @param tokenOut The address of the output token.
-  /// @param amountIn The amount of BNB to sell.
-  /// @param amountOutMin The minimum amount to receive.
-  /// @param swapData The swap data.
-  function sellBNB(
-    address pair,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external onlyRole(BOT) whenNotPaused nonReentrant {
-    require(tokenWhitelist[BNB_ADDRESS], NotWhitelisted());
-    require(tokenWhitelist[tokenOut], NotWhitelisted());
-    require(pairWhitelist[pair], NotWhitelisted());
-    require(amountIn > 0, "amountIn zero");
-
-    require(address(this).balance >= amountIn, ExceedAmount());
-
-    uint256 beforeTokenIn = address(this).balance;
-    uint256 beforeTokenOut = SafeTransferLib.balanceOf(tokenOut, address(this));
-
-    (bool success, ) = pair.call{ value: amountIn }(swapData);
-    require(success, SwapFailed());
-
-    uint256 actualAmountIn = beforeTokenIn - address(this).balance;
-    uint256 actualAmountOut = SafeTransferLib.balanceOf(tokenOut, address(this)) - beforeTokenOut;
-
-    require(actualAmountIn <= amountIn, ExceedAmount());
-    require(actualAmountOut >= amountOutMin, NoProfit());
-
-    emit SellToken(pair, BNB_ADDRESS, tokenOut, actualAmountIn, actualAmountOut);
-  }
-
   /// @dev flash liquidates a position.
   /// @param id The id of the market.
   /// @param borrower The address of the borrower.
@@ -411,7 +336,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     require(pairWhitelist[pair], NotWhitelisted());
     MarketParams memory params = IMoolah(MOOLAH).idToMarketParams(Id.wrap(id));
     require(!_isSmartCollateral(params.collateralToken), SmartCollateralMustUseDedicatedFunction());
-    IBrokerBase(broker).liquidate(
+    _brokerLiquidate(
+      broker,
       params,
       borrower,
       seizedAssets,
@@ -458,7 +384,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     require(_checkBrokerMarketId(broker, id), BrokerMarketIdMismatch());
     MarketParams memory params = IMoolah(MOOLAH).idToMarketParams(Id.wrap(id));
     require(!_isSmartCollateral(params.collateralToken), SmartCollateralMustUseDedicatedFunction());
-    IBrokerBase(broker).liquidate(
+    _brokerLiquidate(
+      broker,
       params,
       borrower,
       seizedAssets,
@@ -517,7 +444,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
 
     uint256 collBefore = SafeTransferLib.balanceOf(params.collateralToken, address(this));
     _keeper = msg.sender;
-    IBrokerBase(broker).liquidate(
+    _brokerLiquidate(
+      broker,
       params,
       borrower,
       seizedAssets,
@@ -581,7 +509,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
 
     uint256 collBalanceBefore = IERC20(params.collateralToken).balanceOf(address(this));
     (uint256 minAmount0, uint256 minAmount1) = abi.decode(payload, (uint256, uint256));
-    IBrokerBase(broker).liquidate(
+    _brokerLiquidate(
+      broker,
       params,
       borrower,
       seizedAssets,
@@ -679,7 +608,7 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
       false
     );
 
-    IBrokerBase(broker).liquidate(params, borrower, seizedAssets, 0, abi.encode(callback));
+    _brokerLiquidate(broker, params, borrower, seizedAssets, 0, abi.encode(callback));
     uint256 repaidAssets = _lastRepaidAssets;
     _lastRepaidAssets = 0;
     // reflow token0/token1/loanToken to the vault (native leg handled by _reflow).
@@ -713,7 +642,8 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
     require(v3Providers[v3Provider], NotWhitelisted());
 
     uint256 collBalanceBefore = IERC20(v3Provider).balanceOf(address(this));
-    IBrokerBase(broker).liquidate(
+    _brokerLiquidate(
+      broker,
       params,
       borrower,
       seizedAssets,
@@ -804,17 +734,33 @@ contract BrokerLiquidator is UUPSUpgradeable, AccessControlUpgradeable, Pausable
       true
     );
 
-    IBrokerBase(broker).liquidate(params, borrower, seizedAssets, 0, abi.encode(callback));
+    _brokerLiquidate(broker, params, borrower, seizedAssets, 0, abi.encode(callback));
     uint256 repaidAssets = _lastRepaidAssets;
     _lastRepaidAssets = 0;
     _reflowV3Legs(params.loanToken, params.collateralToken);
     return (seizedAssets, repaidAssets);
   }
 
+  /// @dev Calls the broker's liquidate with the broker marked active, so its callback is accepted.
+  function _brokerLiquidate(
+    address broker,
+    MarketParams memory params,
+    address borrower,
+    uint256 seizedAssets,
+    uint256 repaidShares,
+    bytes memory data
+  ) private {
+    _activeBroker = broker;
+    IBrokerBase(broker).liquidate(params, borrower, seizedAssets, repaidShares, data);
+    _activeBroker = address(0);
+  }
+
   /// @dev the function will be called by the the Broker, when Broker's onMoolahLiquidate is called by Moolah.
   /// @param repaidAssets The amount of assets repaid.
   /// @param data The callback data.
   function onMoolahLiquidate(uint256 repaidAssets, bytes calldata data) external {
+    // only the broker this contract is liquidating: a registered broker cannot call in on its own
+    require(msg.sender == _activeBroker, OnlyBroker());
     bytes32 id = brokerToMarketId[msg.sender];
     require(marketIdToBroker[id] == msg.sender, OnlyBroker());
     MoolahLiquidateData memory arb = abi.decode(data, (MoolahLiquidateData));

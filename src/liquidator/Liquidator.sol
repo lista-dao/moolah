@@ -30,7 +30,6 @@ contract Liquidator is
   string internal constant ZERO_ADDRESS = "zero address";
   error NoProfit();
   error OnlyMoolah();
-  error ExceedAmount();
   error WhitelistSameStatus();
   error NotWhitelisted();
   error SwapFailed();
@@ -62,14 +61,6 @@ contract Liquidator is
   event FundSourceChanged(address indexed oldFundSource, address indexed newFundSource);
   event FundReflowed(address indexed token, uint256 amount);
   event ReflowBlacklistChanged(address indexed token, bool blacklisted);
-  event SellToken(
-    address pair,
-    address spender,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 actualAmountOut
-  );
   event SmartLiquidation(
     bytes32 indexed id,
     address indexed lpToken,
@@ -214,115 +205,6 @@ contract Liquidator is
     require(pairWhitelist[pair] != status, WhitelistSameStatus());
     pairWhitelist[pair] = status;
     emit PairWhitelistChanged(pair, status);
-  }
-
-  /// @dev sell tokens.
-  /// @param pair The address of the pair.
-  /// @param tokenIn The address of the input token.
-  /// @param tokenOut The address of the output token.
-  /// @param amountIn The amount to sell.
-  /// @param amountOutMin The minimum amount to receive.
-  /// @param swapData The swap data passed to low level swap call. Should be obtained from aggregator API like 1inch.
-  function sellToken(
-    address pair,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external nonReentrant whenNotPaused onlyRole(BOT) {
-    _sellToken(pair, pair, tokenIn, tokenOut, amountIn, amountOutMin, swapData);
-  }
-
-  /// @dev sell tokens.
-  /// @param pair The address of the pair.
-  /// @param spender The address of the spender.
-  /// @param tokenIn The address of the input token.
-  /// @param tokenOut The address of the output token.
-  /// @param amountIn The amount to sell.
-  /// @param amountOutMin The minimum amount to receive.
-  /// @param swapData The swap data passed to low level swap call. Should be obtained from aggregator API like 1inch.
-  function sellToken(
-    address pair,
-    address spender,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external nonReentrant whenNotPaused onlyRole(BOT) {
-    require(pair != spender, "pair and spender cannot be same address");
-    require(pairWhitelist[spender], NotWhitelisted());
-    _sellToken(pair, spender, tokenIn, tokenOut, amountIn, amountOutMin, swapData);
-  }
-
-  function _sellToken(
-    address pair,
-    address spender,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) private {
-    require(tokenWhitelist[tokenIn], NotWhitelisted());
-    require(tokenWhitelist[tokenOut], NotWhitelisted());
-    require(pairWhitelist[pair], NotWhitelisted());
-    require(amountIn > 0, "amountIn zero");
-
-    require(tokenIn.balanceOf(address(this)) >= amountIn, ExceedAmount());
-
-    uint256 beforeTokenIn = tokenIn.balanceOf(address(this));
-    uint256 beforeTokenOut = tokenOut.balanceOf(address(this));
-
-    tokenIn.safeApprove(spender, amountIn);
-    (bool success, ) = pair.call(swapData);
-    require(success, SwapFailed());
-
-    uint256 actualAmountIn = beforeTokenIn - tokenIn.balanceOf(address(this));
-    uint256 actualAmountOut = tokenOut.balanceOf(address(this)) - beforeTokenOut;
-
-    require(actualAmountIn <= amountIn, ExceedAmount());
-    require(actualAmountOut >= amountOutMin, NoProfit());
-
-    tokenIn.safeApprove(spender, 0);
-
-    emit SellToken(pair, spender, tokenIn, tokenOut, actualAmountIn, actualAmountOut);
-  }
-
-  /// @dev sell BNB.
-  /// @param pair The address of the pair.
-  /// @param tokenOut The address of the output token.
-  /// @param amountIn The BNB amount to sell.
-  /// @param amountOutMin The minimum amount to receive.
-  /// @param swapData The swap data passed to low level swap call. Should be obtained from aggregator API like 1inch.
-  function sellBNB(
-    address pair,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external nonReentrant whenNotPaused onlyRole(BOT) {
-    require(tokenWhitelist[BNB_ADDRESS], NotWhitelisted());
-    require(tokenWhitelist[tokenOut], NotWhitelisted());
-    require(pairWhitelist[pair], NotWhitelisted());
-    require(amountIn > 0, "amountIn zero");
-
-    require(address(this).balance >= amountIn, ExceedAmount());
-
-    uint256 beforeTokenIn = address(this).balance;
-    uint256 beforeTokenOut = tokenOut.balanceOf(address(this));
-
-    (bool success, ) = pair.call{ value: amountIn }(swapData);
-    require(success, SwapFailed());
-
-    uint256 actualAmountIn = beforeTokenIn - address(this).balance;
-    uint256 actualAmountOut = tokenOut.balanceOf(address(this)) - beforeTokenOut;
-
-    require(actualAmountIn <= amountIn, ExceedAmount());
-    require(actualAmountOut >= amountOutMin, NoProfit());
-
-    emit SellToken(pair, pair, BNB_ADDRESS, tokenOut, actualAmountIn, actualAmountOut);
   }
 
   /// @dev flash liquidates a position.

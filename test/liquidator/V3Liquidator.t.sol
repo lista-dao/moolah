@@ -393,12 +393,6 @@ contract V3LiquidatorTest is Test {
     liquidator.redeemV3Shares(address(provider), 1, 0, 0, user);
   }
 
-  function test_sellToken_revertsIfNotBot() public {
-    vm.prank(user);
-    vm.expectRevert();
-    liquidator.sellToken(address(mockSwap), SLISBNB, LISUSD, 1, 0, "");
-  }
-
   /* ─────────────────── liquidate (pre-funded) ─────────────────────── */
 
   function test_liquidate_prefunded_receivesShares() public {
@@ -851,82 +845,6 @@ contract V3LiquidatorTest is Test {
   }
 
   /* ─────────────────── sell token ─────────────────────────────────── */
-
-  function test_sellToken_erc20_swapsAndClearsAllowance() public {
-    uint256 amountIn = 100 ether;
-    uint256 amountOut = 50 ether;
-    deal(SLISBNB, address(liquidator), amountIn);
-
-    bytes memory swapData = abi.encodeWithSelector(mockSwap.swap.selector, SLISBNB, LISUSD, amountIn, amountOut);
-
-    vm.prank(bot);
-    liquidator.sellToken(address(mockSwap), SLISBNB, LISUSD, amountIn, amountOut, swapData);
-
-    assertEq(IERC20(LISUSD).balanceOf(address(liquidator)), amountOut, "received lisUSD");
-    assertEq(IERC20(SLISBNB).balanceOf(address(liquidator)), 0, "SLISBNB consumed");
-    assertEq(IERC20(SLISBNB).allowance(address(liquidator), address(mockSwap)), 0, "allowance cleared");
-  }
-
-  function test_sellToken_revertsIfTokenNotWhitelisted() public {
-    deal(WBNB, address(liquidator), 1 ether);
-
-    vm.prank(bot);
-    vm.expectRevert(V3Liquidator.NotWhitelisted.selector);
-    liquidator.sellToken(address(mockSwap), WBNB, LISUSD, 1 ether, 0, "");
-  }
-
-  function test_sellToken_revertsIfPairNotWhitelisted() public {
-    address fakePair = makeAddr("fakePair");
-    deal(SLISBNB, address(liquidator), 1 ether);
-
-    vm.prank(bot);
-    vm.expectRevert(V3Liquidator.NotWhitelisted.selector);
-    liquidator.sellToken(fakePair, SLISBNB, LISUSD, 1 ether, 0, "");
-  }
-
-  function test_sellToken_revertsIfAmountExceedsBalance() public {
-    deal(SLISBNB, address(liquidator), 50 ether);
-
-    vm.prank(bot);
-    vm.expectRevert(V3Liquidator.ExceedAmount.selector);
-    liquidator.sellToken(address(mockSwap), SLISBNB, LISUSD, 100 ether, 0, "");
-  }
-
-  function test_sellBNB_swapsNativeBNB() public {
-    uint256 amountIn = 1 ether;
-    uint256 amountOut = 500 ether;
-    deal(address(liquidator), amountIn);
-
-    bytes memory swapData = abi.encodeWithSelector(mockSwap.swap.selector, BNB_ADDRESS, LISUSD, amountIn, amountOut);
-
-    vm.prank(bot);
-    liquidator.sellBNB(address(mockSwap), LISUSD, amountIn, amountOut, swapData);
-
-    assertEq(IERC20(LISUSD).balanceOf(address(liquidator)), amountOut, "received lisUSD");
-    assertEq(address(liquidator).balance, 0, "BNB consumed");
-  }
-
-  /// @dev SellToken reports the MEASURED native input, matching the ERC20 path. A venue that refunds part
-  ///      of the forwarded value must not be logged as if the full amountIn was sold.
-  function test_sellBNB_emitsMeasuredInputOnRefund() public {
-    MockRefundingNativeSwap venue = new MockRefundingNativeSwap();
-    vm.prank(manager);
-    liquidator.setPairWhitelist(address(venue), true);
-
-    uint256 amountIn = 1 ether;
-    uint256 consumed = 0.6 ether; // venue refunds 0.4
-    uint256 amountOut = 300 ether;
-    deal(address(liquidator), amountIn);
-
-    bytes memory swapData = abi.encodeWithSelector(venue.swap.selector, LISUSD, consumed, amountOut);
-
-    vm.expectEmit(true, true, true, true);
-    emit V3Liquidator.SellToken(address(venue), address(venue), BNB_ADDRESS, LISUSD, consumed, amountOut);
-    vm.prank(bot);
-    liquidator.sellBNB(address(venue), LISUSD, amountIn, amountOut, swapData);
-
-    assertEq(address(liquidator).balance, amountIn - consumed, "refund retained");
-  }
 
   /* ─────────────────── withdrawals ────────────────────────────────── */
 

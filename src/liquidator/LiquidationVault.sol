@@ -45,6 +45,7 @@ contract LiquidationVault is
   address public constant BNB_ADDRESS = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
   /// @dev Denominator for `maxSwapLossBp` — parts-per-million (ppm).
   uint256 public constant BPS_DENOM = 1e6;
+  uint256 public constant MAX_SWAP_LOSS_BP = 100_000; // 10%
   uint256 public constant MIN_DAILY_LOSS_USD = 1e8; // $1
   uint256 public constant MAX_DAILY_LOSS_USD = 100_000e8; // $100k
 
@@ -57,7 +58,7 @@ contract LiquidationVault is
 
   /// @dev ResilientOracle used by the sell loss guard; peek() returns 8-decimal USD price.
   address public oracle;
-  /// @dev Per-swap loss cap in ppm (BPS_DENOM = 1e6). Default 50_000 = 5%.
+  /// @dev Per-swap loss cap in ppm (BPS_DENOM = 1e6), at most MAX_SWAP_LOSS_BP. Default 50_000 = 5%.
   uint256 public maxSwapLossBp;
   /// @dev Per-UTC-day cumulative loss cap, 8-decimal USD. Default 1000e8.
   uint256 public maxDailyLossUsd;
@@ -310,7 +311,7 @@ contract LiquidationVault is
   }
 
   function setMaxSwapLossBp(uint256 bp) external onlyRole(MANAGER) {
-    require(bp <= BPS_DENOM, InvalidParam());
+    require(bp <= MAX_SWAP_LOSS_BP, InvalidParam());
     maxSwapLossBp = bp;
     emit MaxSwapLossBpChanged(bp);
   }
