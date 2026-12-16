@@ -86,9 +86,11 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
 
     _grantRole(DEFAULT_ADMIN_ROLE, admin);
     _grantRole(MANAGER, manager);
+    _setRoleAdmin(BOT, MANAGER);
   }
 
   /// @dev Makes MANAGER the admin of the BOT role, so MANAGER can rotate the BOT key.
+  ///      New deployments already set this in initialize; call this via upgradeToAndCall for existing ones.
   function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
     _setRoleAdmin(BOT, MANAGER);
   }
@@ -181,6 +183,7 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
     if (rate > _cap) rate = _cap;
     // Adjust rate to make sure the rate >= floor
     uint256 floor = rateFloor[id];
+    if (floor > _cap) floor = _cap;
     if (rate < floor) rate = floor;
     return rate;
   }

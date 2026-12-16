@@ -28,15 +28,23 @@ contract FixedRateIrmTest is Test {
 
     fixedRateIrm = FixedRateIrm(address(proxy));
 
-    vm.startPrank(admin);
+    vm.startPrank(manager);
     fixedRateIrm.grantRole(fixedRateIrm.BOT(), bot);
     vm.stopPrank();
+  }
+
+  function testInitializeSetsBotRoleAdmin() external view {
+    assertEq(fixedRateIrm.getRoleAdmin(fixedRateIrm.BOT()), fixedRateIrm.MANAGER());
   }
 
   function testSetBotRoleAdmin() external {
     bytes32 botRole = fixedRateIrm.BOT();
     bytes32 managerRole = fixedRateIrm.MANAGER();
     address newBot = makeAddr("newBot");
+
+    // simulate a proxy initialized before initialize set the BOT role admin
+    _resetBotRoleAdmin(address(fixedRateIrm), botRole);
+    assertEq(fixedRateIrm.getRoleAdmin(botRole), bytes32(0));
 
     // before: only DEFAULT_ADMIN manages BOT
     vm.prank(manager);
@@ -221,6 +229,44 @@ contract FixedRateIrmTest is Test {
     vm.expectRevert(bytes("rate exceeds cap"));
     fixedRateIrm.setBorrowRate(id, int256(higherMinCap) + 1);
     vm.stopPrank();
+  }
+
+  function testBorrowRateViewClampsFloorToCapAfterMinCapLowered(
+    MarketParams memory marketParams,
+    Market memory market
+  ) external {
+    Id id = marketParams.id();
+    uint256 lowCap = uint256(0.1 ether) / uint256(365 days);
+    uint256 higherMinCap = uint256(0.2 ether) / uint256(365 days);
+    uint256 midRate = uint256(0.15 ether) / uint256(365 days);
+
+    vm.prank(bot);
+    fixedRateIrm.updateRateCap(id, lowCap);
+
+    vm.prank(manager);
+    fixedRateIrm.updateMinCap(higherMinCap);
+
+    // floor above the raw rateCap is accepted while minCap lifts the effective cap
+    vm.startPrank(bot);
+    fixedRateIrm.updateRateFloor(id, midRate);
+    fixedRateIrm.setBorrowRate(id, int256(midRate));
+    vm.stopPrank();
+
+    // lowering minCap drops the effective cap back to rateCap, now below the stored floor
+    vm.prank(manager);
+    fixedRateIrm.updateMinCap(1);
+    assertGt(fixedRateIrm.rateFloor(id), lowCap);
+
+    // the floor is clamped to the cap, matching InterestRateModel
+    assertEq(fixedRateIrm.borrowRateView(marketParams, market), lowCap);
+  }
+
+  /// @dev Resets the BOT role admin to DEFAULT_ADMIN_ROLE, as on proxies deployed before initialize set it.
+  ///      OZ v5 AccessControl keeps RoleData in an ERC-7201 namespace; adminRole is the slot after hasRole.
+  function _resetBotRoleAdmin(address target, bytes32 botRole) internal {
+    bytes32 accessControlStorage = 0x02dd7bc7dec4dceedda775e58dd541e08a116c6c53815c0bd028192f7b626800;
+    bytes32 roleDataSlot = keccak256(abi.encode(botRole, accessControlStorage));
+    vm.store(target, bytes32(uint256(roleDataSlot) + 1), bytes32(0));
   }
 
   /* MOOLAH STUB */

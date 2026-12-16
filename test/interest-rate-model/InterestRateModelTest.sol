@@ -33,10 +33,10 @@ contract InterestRateModelTest is Test {
       abi.encodeWithSelector(InterestRateModel.initialize.selector, admin)
     );
     irm = InterestRateModel(address(proxy_));
-    vm.startPrank(admin);
+    vm.prank(admin);
     irm.grantRole(MANAGER, manager);
+    vm.prank(manager);
     irm.grantRole(BOT, bot);
-    vm.stopPrank();
 
     assertTrue(irm.hasRole(MANAGER, manager));
     assertTrue(irm.hasRole(BOT, bot));
@@ -51,11 +51,19 @@ contract InterestRateModelTest is Test {
 
   /* TESTS */
 
+  function testInitializeSetsBotRoleAdmin() external view {
+    assertEq(irm.getRoleAdmin(BOT), MANAGER);
+  }
+
   function testSetBotRoleAdmin() external {
     address admin = makeAddr("admin");
     address manager = makeAddr("manager");
     address bot = makeAddr("bot");
     address newBot = makeAddr("newBot");
+
+    // simulate a proxy initialized before initialize set the BOT role admin
+    _resetBotRoleAdmin(address(irm));
+    assertEq(irm.getRoleAdmin(BOT), bytes32(0));
 
     // before: only DEFAULT_ADMIN manages BOT
     vm.prank(manager);
@@ -81,6 +89,14 @@ contract InterestRateModelTest is Test {
     vm.prank(admin);
     vm.expectRevert();
     irm.grantRole(BOT, bot);
+  }
+
+  /// @dev Resets the BOT role admin to DEFAULT_ADMIN_ROLE, as on proxies deployed before initialize set it.
+  ///      OZ v5 AccessControl keeps RoleData in an ERC-7201 namespace; adminRole is the slot after hasRole.
+  function _resetBotRoleAdmin(address target) internal {
+    bytes32 accessControlStorage = 0x02dd7bc7dec4dceedda775e58dd541e08a116c6c53815c0bd028192f7b626800;
+    bytes32 roleDataSlot = keccak256(abi.encode(BOT, accessControlStorage));
+    vm.store(target, bytes32(uint256(roleDataSlot) + 1), bytes32(0));
   }
 
   function testUpgradeAcceptsSameMoolah() external {
