@@ -24,7 +24,8 @@ contract MoolahVaultManager is UUPSUpgradeable, AccessControlEnumerableUpgradeab
   mapping(address => bool) public vaultWhitelist;
   /// @dev The address that will receive withdrawn tokens from this contract.
   address public receiver;
-  /// @dev The maximum position value (in USD with 8 decimals) of a market that can be removed.
+  /// @dev The maximum value (in USD with 8 decimals) supplied in one removeMarketFromVault call to cover
+  ///      the market's liquidity deficit. Not a bound on the position removed.
   uint256 public maxSupplyValue;
   /// @dev Halts the BOT entry points. Storage appended.
   bool public paused;
