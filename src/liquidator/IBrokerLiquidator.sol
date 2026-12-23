@@ -96,23 +96,6 @@ interface IBrokerLiquidator {
     uint256 minToken1Amt
   ) external returns (uint256, uint256);
 
-  function sellToken(
-    address pair,
-    address tokenIn,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external;
-
-  function sellBNB(
-    address pair,
-    address tokenOut,
-    uint256 amountIn,
-    uint256 amountOutMin,
-    bytes calldata swapData
-  ) external;
-
   function setTokenWhitelist(address token, bool status) external;
 
   function setMarketToBroker(bytes32 id, address broker, bool status) external;
