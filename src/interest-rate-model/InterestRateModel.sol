@@ -72,12 +72,14 @@ contract InterestRateModel is UUPSUpgradeable, AccessControlEnumerableUpgradeabl
 
   /// @notice Constructor.
   /// @param admin The new admin of the contract.
-  function initialize(address admin) public initializer {
-    require(admin != address(0), ErrorsLib.ZERO_ADDRESS);
+  /// @param manager The manager of the contract, who administers the BOT role.
+  function initialize(address admin, address manager) public initializer {
+    require(admin != address(0) && manager != address(0), ErrorsLib.ZERO_ADDRESS);
 
     __AccessControl_init();
 
     _grantRole(DEFAULT_ADMIN_ROLE, admin);
+    _grantRole(MANAGER, manager);
     _setRoleAdmin(BOT, MANAGER);
   }
 

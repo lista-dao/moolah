@@ -30,15 +30,6 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
   /// @notice Emitted when a borrow rate is updated.
   event BorrowRateUpdate(Id indexed id, uint256 avgBorrowRate, uint256 rateAtTarget);
 
-  /// @notice Emitted when the minimum cap is updated.
-  event MinCapUpdate(uint256 oldMinCap, uint256 newMinCap);
-
-  /// @notice Emitted when the borrow rate cap for a market is updated.
-  event BorrowRateCapUpdate(Id indexed id, uint256 oldRateCap, uint256 newRateCap);
-
-  /// @notice Emitted when the borrow rate floor for a market is updated.
-  event BorrowRateFloorUpdate(Id indexed id, uint256 oldRateFloor, uint256 newRateFloor);
-
   /* CONSTANTS */
 
   /// @inheritdoc IFixedRateIrm
@@ -107,9 +98,10 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
     if (_cap < minCap) _cap = minCap;
     require(newBorrowRate <= int256(_cap), "rate exceeds cap");
 
-    if (rateFloor[id] != 0) {
-      require(newBorrowRate >= int256(rateFloor[id]), "rate below floor");
-    }
+    // a floor left above the cap counts as the cap, as in borrowRateView
+    uint256 floor = rateFloor[id];
+    if (floor > _cap) floor = _cap;
+    require(newBorrowRate >= int256(floor), "rate below floor");
 
     // settle interest accrued at the old rate before it changes
     _accrueInterest(id);

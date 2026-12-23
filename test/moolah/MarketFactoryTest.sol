@@ -77,7 +77,7 @@ contract MarketFactoryTest is Test {
     InterestRateModel irmImpl = new InterestRateModel(address(moolah));
     ERC1967Proxy irmProxy = new ERC1967Proxy(
       address(irmImpl),
-      abi.encodeWithSelector(irmImpl.initialize.selector, admin)
+      abi.encodeWithSelector(irmImpl.initialize.selector, admin, manager)
     );
     irm = InterestRateModel(address(irmProxy));
 

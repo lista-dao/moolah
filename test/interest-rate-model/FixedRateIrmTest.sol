@@ -261,6 +261,41 @@ contract FixedRateIrmTest is Test {
     assertEq(fixedRateIrm.borrowRateView(marketParams, market), lowCap);
   }
 
+  /// @dev A floor left above the cap must not block rate updates: it counts as the cap.
+  function testSetBorrowRateClampsFloorToCapAfterMinCapLowered(
+    MarketParams memory marketParams,
+    Market memory market
+  ) external {
+    Id id = marketParams.id();
+    uint256 lowCap = uint256(0.1 ether) / uint256(365 days);
+    uint256 higherMinCap = uint256(0.2 ether) / uint256(365 days);
+    uint256 midRate = uint256(0.15 ether) / uint256(365 days);
+
+    vm.prank(bot);
+    fixedRateIrm.updateRateCap(id, lowCap);
+    vm.prank(manager);
+    fixedRateIrm.updateMinCap(higherMinCap);
+    vm.startPrank(bot);
+    fixedRateIrm.updateRateFloor(id, midRate);
+    fixedRateIrm.setBorrowRate(id, int256(midRate));
+    vm.stopPrank();
+
+    // effective cap falls back to rateCap, below the stored floor
+    vm.prank(manager);
+    fixedRateIrm.updateMinCap(1);
+
+    vm.startPrank(bot);
+    vm.expectRevert(bytes("rate exceeds cap"));
+    fixedRateIrm.setBorrowRate(id, int256(lowCap) + 1);
+    vm.expectRevert(bytes("rate below floor"));
+    fixedRateIrm.setBorrowRate(id, int256(lowCap) - 1);
+
+    fixedRateIrm.setBorrowRate(id, int256(lowCap));
+    vm.stopPrank();
+    assertEq(fixedRateIrm.borrowRateStored(id), int256(lowCap));
+    assertEq(fixedRateIrm.borrowRateView(marketParams, market), lowCap);
+  }
+
   /// @dev Resets the BOT role admin to DEFAULT_ADMIN_ROLE, as on proxies deployed before initialize set it.
   ///      OZ v5 AccessControl keeps RoleData in an ERC-7201 namespace; adminRole is the slot after hasRole.
   function _resetBotRoleAdmin(address target, bytes32 botRole) internal {

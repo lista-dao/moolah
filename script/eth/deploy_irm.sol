@@ -26,7 +26,10 @@ contract InterestRateModelDeploy is DeployBase {
     console.log("InterestRateModel implementation: ", address(impl));
 
     // Deploy InterestRateModel proxy
-    ERC1967Proxy proxy = new ERC1967Proxy(address(impl), abi.encodeWithSelector(impl.initialize.selector, deployer));
+    ERC1967Proxy proxy = new ERC1967Proxy(
+      address(impl),
+      abi.encodeWithSelector(impl.initialize.selector, deployer, deployer)
+    );
     console.log("InterestRateModel proxy: ", address(proxy));
 
     vm.stopBroadcast();

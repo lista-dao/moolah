@@ -12,6 +12,7 @@ import { Moolah } from "moolah/Moolah.sol";
 contract InterestRateModelDeploy is DeployBase {
   address moolah = 0x8F73b65B4caAf64FBA2aF91cC5D4a2A1318E5D8C;
   address admin = 0x07D274a68393E8b8a2CCf19A2ce4Ba3518735253;
+  address manager = 0x8d388136d578dCD791D081c6042284CED6d9B0c6;
   address moolah_test = 0x4c26397D4ef9EEae55735a1631e69Da965eBC41A;
 
   bytes32 public constant BOT = keccak256("BOT");
@@ -28,7 +29,10 @@ contract InterestRateModelDeploy is DeployBase {
     console.log("InterestRateModel implementation: ", address(impl));
 
     // Deploy InterestRateModel proxy
-    ERC1967Proxy proxy = new ERC1967Proxy(address(impl), abi.encodeWithSelector(impl.initialize.selector, admin));
+    ERC1967Proxy proxy = new ERC1967Proxy(
+      address(impl),
+      abi.encodeWithSelector(impl.initialize.selector, admin, manager)
+    );
     console.log("InterestRateModel proxy: ", address(proxy));
 
     vm.stopBroadcast();

@@ -30,11 +30,9 @@ contract InterestRateModelTest is Test {
     address bot = makeAddr("bot");
     ERC1967Proxy proxy_ = new ERC1967Proxy(
       address(irm),
-      abi.encodeWithSelector(InterestRateModel.initialize.selector, admin)
+      abi.encodeWithSelector(InterestRateModel.initialize.selector, admin, manager)
     );
     irm = InterestRateModel(address(proxy_));
-    vm.prank(admin);
-    irm.grantRole(MANAGER, manager);
     vm.prank(manager);
     irm.grantRole(BOT, bot);
 
