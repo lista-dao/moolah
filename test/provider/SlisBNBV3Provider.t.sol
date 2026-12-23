@@ -2225,10 +2225,17 @@ contract SlisBNBV3ProviderTest is Test {
     assertEq(provider.userTotalDeposit(user), shares);
   }
 
-  /// @dev Shares withdrawn straight from Moolah on a delisted market are counted once after they move to
-  ///      a registered market, not once per market.
+  /// @dev Shares withdrawn straight from Moolah on a delisted market and supplied to a registered one are
+  ///      counted twice, with slisBNBx minted to match, until the delisted market is synced. The sync
+  ///      restores the count and burns the excess.
   function test_syncUserBalance_unregisteredMarket_notCountedTwice() public {
+    SlisBNBxMinter minter = _deployMinter();
+    vm.prank(manager);
+    provider.setSlisBNBxMinter(address(minter));
+
     (uint256 shares, , ) = _deposit(user, 10 ether, 10 ether);
+    uint256 minted = ISlisBNBx(SLISBNBX).balanceOf(user);
+    assertGt(minted, 0, "setup: slisBNBx minted");
     (MarketParams memory secondParams, Id secondId) = _createSecondMarket();
 
     vm.prank(MANAGER_ADDR);
@@ -2238,14 +2245,17 @@ contract SlisBNBV3ProviderTest is Test {
     vm.startPrank(user);
     moolah.withdrawCollateral(marketParams, shares, user, user);
     assertEq(provider.userMarketDeposit(user, marketId), shares, "stale until synced");
+    assertEq(ISlisBNBx(SLISBNBX).balanceOf(user), minted, "no rebalance on the direct exit");
     provider.supplyShares(secondParams, shares, user);
     vm.stopPrank();
     assertEq(provider.userTotalDeposit(user), 2 * shares, "stale record still counted");
+    assertApproxEqRel(ISlisBNBx(SLISBNBX).balanceOf(user), 2 * minted, 0.01e18, "slisBNBx over-minted");
 
     provider.syncUserBalance(marketId, user);
     assertEq(provider.userMarketDeposit(user, marketId), 0);
     assertEq(provider.userMarketDeposit(user, secondId), shares);
     assertEq(provider.userTotalDeposit(user), shares, "counted once");
+    assertApproxEqRel(ISlisBNBx(SLISBNBX).balanceOf(user), minted, 0.01e18, "excess slisBNBx burned");
   }
 
   /* ─────────────────── slisBNBx: minter integration ──────────────── */
