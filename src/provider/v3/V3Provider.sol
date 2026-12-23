@@ -235,7 +235,8 @@ abstract contract V3Provider is
     address to,
     uint256 value
   ) public override(ERC20Upgradeable, IERC20) returns (bool) {
-    if (msg.sender != address(MOOLAH)) revert OnlyMoolah();
+    // from is always the vault: shares enter Moolah only through deposit / supplyShares
+    if (msg.sender != address(MOOLAH) || from != address(this)) revert OnlyMoolah();
     _spendAllowance(from, msg.sender, value); // decrement the granted allowance like a standard ERC20 pull
     _transfer(from, to, value);
     return true;

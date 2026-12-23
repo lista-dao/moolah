@@ -135,7 +135,7 @@ contract SlisBNBV3Provider is V3Provider {
   }
 
   function _syncPosition(Id id, address account) internal {
-    uint256 current = MOOLAH.position(id, account).collateral;
+    uint256 current = V3ProviderLib.collateralOf(MOOLAH, id, account);
     if (current >= userMarketDeposit[account][id]) {
       userTotalDeposit[account] += current - userMarketDeposit[account][id];
     } else {

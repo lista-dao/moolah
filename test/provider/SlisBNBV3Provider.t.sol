@@ -742,27 +742,46 @@ contract SlisBNBV3ProviderTest is Test {
     provider.transferFrom(MOOLAH_PROXY, user2, 1);
   }
 
-  /// @dev Even Moolah's own transferFrom must debit the allowance the owner granted it, rather than
-  ///      moving shares with an unbounded allowance. No allowance ⇒ revert; a set allowance is spent.
-  function test_transferRestriction_moolahTransferFromSpendsAllowance() public {
+  /// @dev Moolah's transferFrom only pulls from the vault, and debits the allowance the vault granted.
+  function test_transferRestriction_moolahTransferFromOnlyFromVault() public {
     (uint256 shares, , ) = _deposit(user, 10 ether, 10 ether);
-    // The deposit path parked the shares in Moolah as collateral; move them back to `user` to hold.
     vm.prank(user);
     provider.withdrawShares(marketParams, shares, user, user);
 
-    // Moolah with no allowance from `user` cannot pull shares.
-    vm.prank(MOOLAH_PROXY);
-    vm.expectRevert();
-    provider.transferFrom(user, user2, shares);
-
-    // With an allowance set, Moolah's transferFrom succeeds and the allowance is debited.
+    // a holder's allowance does not let Moolah pull their shares
     vm.prank(user);
     provider.approve(MOOLAH_PROXY, shares);
     vm.prank(MOOLAH_PROXY);
+    vm.expectRevert(V3Provider.OnlyMoolah.selector);
     provider.transferFrom(user, user2, shares);
 
-    assertEq(provider.balanceOf(user2), shares, "shares moved to user2");
-    assertEq(provider.allowance(user, MOOLAH_PROXY), 0, "allowance fully spent");
+    // supplyShares parks the shares in the vault and approves Moolah for exactly that amount
+    vm.prank(user);
+    provider.supplyShares(marketParams, shares, user);
+    assertEq(provider.allowance(address(provider), MOOLAH_PROXY), 0, "allowance fully spent");
+
+    // no allowance from the vault: Moolah cannot pull
+    vm.prank(MOOLAH_PROXY);
+    vm.expectRevert();
+    provider.transferFrom(address(provider), user2, 1);
+  }
+
+  /// @dev On a market with no provider set, Moolah lets anyone supply collateral. A holder still cannot
+  ///      supply shares there directly, bypassing supplyShares and its gates.
+  function test_transferRestriction_directSupplyCollateralReverts() public {
+    (uint256 shares, , ) = _deposit(user, 10 ether, 10 ether);
+    (MarketParams memory secondParams, Id secondId) = _createSecondMarket();
+    vm.prank(MANAGER_ADDR);
+    moolah.setProvider(secondId, address(provider), false);
+
+    vm.startPrank(user);
+    provider.withdrawShares(marketParams, shares, user, user);
+    provider.approve(MOOLAH_PROXY, shares);
+    vm.expectRevert();
+    moolah.supplyCollateral(secondParams, shares, user, "");
+    vm.stopPrank();
+
+    assertEq(provider.balanceOf(user), shares, "shares stay with the holder");
   }
 
   function test_rebalance_onlyBot() public {
@@ -2165,6 +2184,78 @@ contract SlisBNBV3ProviderTest is Test {
     provider.bulkSyncUserBalance(ids, accounts);
 
     assertEq(provider.userTotalDeposit(user), totalBefore);
+  }
+
+  /// @dev On an unregistered market Moolah skips the vault's hooks, so sync counts its positions as 0
+  ///      and clears what was recorded while the market was registered.
+  function test_syncUserBalance_unregisteredMarket_clearsDeposit() public {
+    SlisBNBxMinter minter = _deployMinter();
+    vm.prank(manager);
+    provider.setSlisBNBxMinter(address(minter));
+
+    (uint256 shares, , ) = _deposit(user, 10 ether, 10 ether);
+    (uint256 shares2, , ) = _deposit(user2, 20 ether, 20 ether);
+    assertGt(ISlisBNBx(SLISBNBX).balanceOf(user), 0, "setup: slisBNBx minted");
+
+    vm.prank(MANAGER_ADDR);
+    moolah.setProvider(marketId, address(provider), false);
+
+    provider.syncUserBalance(marketId, user);
+    assertEq(provider.userMarketDeposit(user, marketId), 0, "market deposit cleared");
+    assertEq(provider.userTotalDeposit(user), 0, "total deposit cleared");
+    assertEq(ISlisBNBx(SLISBNBX).balanceOf(user), 0, "slisBNBx burned");
+    (, , uint256 col) = moolah.position(marketId, user);
+    assertEq(col, shares, "position itself untouched");
+
+    Id[] memory ids = new Id[](1);
+    ids[0] = marketId;
+    address[] memory accounts = new address[](1);
+    accounts[0] = user2;
+    provider.bulkSyncUserBalance(ids, accounts);
+    assertEq(provider.userMarketDeposit(user2, marketId), 0, "bulk: market deposit cleared");
+    assertEq(provider.userTotalDeposit(user2), 0, "bulk: total deposit cleared");
+    assertEq(ISlisBNBx(SLISBNBX).balanceOf(user2), 0, "bulk: slisBNBx burned");
+    (, , col) = moolah.position(marketId, user2);
+    assertEq(col, shares2);
+
+    // registered again: the position counts again
+    vm.prank(MANAGER_ADDR);
+    moolah.setProvider(marketId, address(provider), true);
+    provider.syncUserBalance(marketId, user);
+    assertEq(provider.userTotalDeposit(user), shares);
+  }
+
+  /// @dev Shares withdrawn straight from Moolah on a delisted market and supplied to a registered one are
+  ///      counted twice, with slisBNBx minted to match, until the delisted market is synced. The sync
+  ///      restores the count and burns the excess.
+  function test_syncUserBalance_unregisteredMarket_notCountedTwice() public {
+    SlisBNBxMinter minter = _deployMinter();
+    vm.prank(manager);
+    provider.setSlisBNBxMinter(address(minter));
+
+    (uint256 shares, , ) = _deposit(user, 10 ether, 10 ether);
+    uint256 minted = ISlisBNBx(SLISBNBX).balanceOf(user);
+    assertGt(minted, 0, "setup: slisBNBx minted");
+    (MarketParams memory secondParams, Id secondId) = _createSecondMarket();
+
+    vm.prank(MANAGER_ADDR);
+    moolah.setProvider(marketId, address(provider), false);
+
+    // no hook runs on this exit, so the record goes stale
+    vm.startPrank(user);
+    moolah.withdrawCollateral(marketParams, shares, user, user);
+    assertEq(provider.userMarketDeposit(user, marketId), shares, "stale until synced");
+    assertEq(ISlisBNBx(SLISBNBX).balanceOf(user), minted, "no rebalance on the direct exit");
+    provider.supplyShares(secondParams, shares, user);
+    vm.stopPrank();
+    assertEq(provider.userTotalDeposit(user), 2 * shares, "stale record still counted");
+    assertApproxEqRel(ISlisBNBx(SLISBNBX).balanceOf(user), 2 * minted, 0.01e18, "slisBNBx over-minted");
+
+    provider.syncUserBalance(marketId, user);
+    assertEq(provider.userMarketDeposit(user, marketId), 0);
+    assertEq(provider.userMarketDeposit(user, secondId), shares);
+    assertEq(provider.userTotalDeposit(user), shares, "counted once");
+    assertApproxEqRel(ISlisBNBx(SLISBNBX).balanceOf(user), minted, 0.01e18, "excess slisBNBx burned");
   }
 
   /* ─────────────────── slisBNBx: minter integration ──────────────── */
