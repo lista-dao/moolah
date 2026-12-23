@@ -96,6 +96,7 @@ contract RevenueCollector is UUPSUpgradeable, AccessControlEnumerableUpgradeable
     _grantRole(DEFAULT_ADMIN_ROLE, admin);
     _grantRole(MANAGER, manager);
     _grantRole(BOT, bot);
+    _setRoleAdmin(BOT, MANAGER);
 
     for (uint256 i = 0; i < pools.length; i++) {
       require(pools[i] != address(0), "zero address");
@@ -108,6 +109,11 @@ contract RevenueCollector is UUPSUpgradeable, AccessControlEnumerableUpgradeable
       require(liquidators.add(_liquidators[i]), "already added");
       emit LiquidatorUpdated(_liquidators[i], true);
     }
+  }
+
+  /// @dev Makes MANAGER the admin of the BOT role, so MANAGER can rotate the BOT key.
+  function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    _setRoleAdmin(BOT, MANAGER);
   }
 
   /**

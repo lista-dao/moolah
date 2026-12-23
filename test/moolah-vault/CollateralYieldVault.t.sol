@@ -304,6 +304,20 @@ contract CollateralYieldVaultTest is Test {
     assertEq(vault.totalAssets(), navBefore, "NAV unchanged");
   }
 
+  function test_unpause_onlyManager() public {
+    vm.prank(vPauser);
+    vault.pause();
+
+    // the pauser can halt but not resume
+    vm.prank(vPauser);
+    vm.expectRevert();
+    vault.unpause();
+
+    vm.prank(vManager);
+    vault.unpause();
+    assertFalse(vault.paused());
+  }
+
   function test_pause_blocksDepositNotRedeem() public {
     _deposit(alice, 10 ether);
 
