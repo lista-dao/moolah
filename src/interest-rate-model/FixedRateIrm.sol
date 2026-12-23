@@ -30,15 +30,6 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
   /// @notice Emitted when a borrow rate is updated.
   event BorrowRateUpdate(Id indexed id, uint256 avgBorrowRate, uint256 rateAtTarget);
 
-  /// @notice Emitted when the minimum cap is updated.
-  event MinCapUpdate(uint256 oldMinCap, uint256 newMinCap);
-
-  /// @notice Emitted when the borrow rate cap for a market is updated.
-  event BorrowRateCapUpdate(Id indexed id, uint256 oldRateCap, uint256 newRateCap);
-
-  /// @notice Emitted when the borrow rate floor for a market is updated.
-  event BorrowRateFloorUpdate(Id indexed id, uint256 oldRateFloor, uint256 newRateFloor);
-
   /* CONSTANTS */
 
   /// @inheritdoc IFixedRateIrm
@@ -86,6 +77,13 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
 
     _grantRole(DEFAULT_ADMIN_ROLE, admin);
     _grantRole(MANAGER, manager);
+    _setRoleAdmin(BOT, MANAGER);
+  }
+
+  /// @dev Makes MANAGER the admin of the BOT role, so MANAGER can rotate the BOT key.
+  ///      New deployments already set this in initialize; call this via upgradeToAndCall for existing ones.
+  function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    _setRoleAdmin(BOT, MANAGER);
   }
 
   /* SETTER */
@@ -96,13 +94,14 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
     require(newBorrowRate <= MAX_BORROW_RATE, RATE_TOO_HIGH);
     require(borrowRateStored[id] != newBorrowRate, RATE_SET);
 
-    if (rateCap[id] != 0) {
-      require(newBorrowRate <= int256(rateCap[id]), "rate exceeds cap");
-    }
+    uint256 _cap = rateCap[id] != 0 ? rateCap[id] : uint256(MAX_BORROW_RATE);
+    if (_cap < minCap) _cap = minCap;
+    require(newBorrowRate <= int256(_cap), "rate exceeds cap");
 
-    if (rateFloor[id] != 0) {
-      require(newBorrowRate >= int256(rateFloor[id]), "rate below floor");
-    }
+    // a floor left above the cap counts as the cap, as in borrowRateView
+    uint256 floor = rateFloor[id];
+    if (floor > _cap) floor = _cap;
+    require(newBorrowRate >= int256(floor), "rate below floor");
 
     // settle interest accrued at the old rate before it changes
     _accrueInterest(id);
@@ -176,15 +175,18 @@ contract FixedRateIrm is UUPSUpgradeable, AccessControlEnumerableUpgradeable, IF
     if (rate > _cap) rate = _cap;
     // Adjust rate to make sure the rate >= floor
     uint256 floor = rateFloor[id];
+    if (floor > _cap) floor = _cap;
     if (rate < floor) rate = floor;
     return rate;
   }
 
   /// @inheritdoc IIrm
-  /// @dev Reverts on not set rate, so the rate has to be set before the market creation.
+  /// @dev An unset rate defaults to zero before applying the cap and floor. A negative stored rate reverts.
   function borrowRate(MarketParams memory marketParams, Market memory market) external view returns (uint256) {
     return borrowRateView(marketParams, market);
   }
 
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}
+  function _authorizeUpgrade(address newImplementation) internal view override onlyRole(DEFAULT_ADMIN_ROLE) {
+    require(IFixedRateIrm(newImplementation).MOOLAH() == MOOLAH, ErrorsLib.MoolahMismatch());
+  }
 }

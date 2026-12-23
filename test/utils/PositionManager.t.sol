@@ -188,7 +188,7 @@ contract PositionManagerTest is Test {
     InterestRateModel irmImpl = new InterestRateModel(address(moolah));
     ERC1967Proxy irmProxy = new ERC1967Proxy(
       address(irmImpl),
-      abi.encodeWithSelector(InterestRateModel.initialize.selector, admin)
+      abi.encodeWithSelector(InterestRateModel.initialize.selector, admin, manager)
     );
     irm = InterestRateModel(address(irmProxy));
 
