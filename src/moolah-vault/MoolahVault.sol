@@ -374,15 +374,18 @@ contract MoolahVault is
   /// @inheritdoc IERC4626
   /// @dev Warning: May be higher than the actual max deposit due to duplicate markets in the supplyQueue.
   function maxDeposit(address) public view override returns (uint256) {
+    if (_isWipedOut(totalAssets())) return 0;
+
     return _maxDeposit();
   }
 
   /// @inheritdoc IERC4626
   /// @dev Warning: May be higher than the actual max mint due to duplicate markets in the supplyQueue.
   function maxMint(address) public view override returns (uint256) {
-    uint256 suppliable = _maxDeposit();
+    (uint256 feeShares, uint256 newTotalAssets) = _accruedFeeShares();
+    if (_isWipedOut(newTotalAssets)) return 0;
 
-    return _convertToShares(suppliable, Math.Rounding.Floor);
+    return _convertToSharesWithTotals(_maxDeposit(), totalSupply() + feeShares, newTotalAssets, Math.Rounding.Floor);
   }
 
   /// @inheritdoc IERC4626
@@ -405,6 +408,7 @@ contract MoolahVault is
   function deposit(uint256 assets, address receiver) public override returns (uint256 shares) {
     require(isWhiteList(receiver), ErrorsLib.NotWhiteList());
     uint256 newTotalAssets = _accrueFee();
+    if (_isWipedOut(newTotalAssets)) revert ERC4626ExceededMaxDeposit(receiver, assets, 0);
 
     // Update `lastTotalAssets` to avoid an inconsistent state in a re-entrant context.
     // It is updated again in `_deposit`.
@@ -419,6 +423,7 @@ contract MoolahVault is
   function mint(uint256 shares, address receiver) public override returns (uint256 assets) {
     require(isWhiteList(receiver), ErrorsLib.NotWhiteList());
     uint256 newTotalAssets = _accrueFee();
+    if (_isWipedOut(newTotalAssets)) revert ERC4626ExceededMaxMint(receiver, shares, 0);
 
     // Update `lastTotalAssets` to avoid an inconsistent state in a re-entrant context.
     // It is updated again in `_deposit`.
@@ -466,6 +471,12 @@ contract MoolahVault is
   }
 
   /// @inheritdoc IERC4626
+  /// @dev With a lock buffer attached, brokered interest that is not yet vested is hidden from the reported value.
+  /// The buffer only decays with time, so a Moolah loss does not shrink it. To keep the hidden interest from
+  /// outranking the depositors' principal, it absorbs losses first: the reported value does not fall below
+  /// `lastTotalAssets` while the real position still covers it, and never exceeds the real position, i.e.
+  /// `real - locked <= totalAssets() <= real`. Without a loss `real - locked >= lastTotalAssets` already holds,
+  /// so the floor is inactive and the smoothing is unchanged.
   function totalAssets() public view override returns (uint256 assets) {
     for (uint256 i; i < withdrawQueue.length; ++i) {
       assets += MOOLAH.expectedSupplyAssets(_marketParams(withdrawQueue[i]), address(this));
@@ -473,7 +484,9 @@ contract MoolahVault is
     address buf = lockBuffer;
     if (buf != address(0)) {
       uint256 locked = IBrokerInterestLockBuffer(buf).currentLocked();
-      assets = assets > locked ? assets - locked : 0;
+      if (locked != 0) {
+        assets = Math.max(assets.zeroFloorSub(locked), Math.min(assets, lastTotalAssets));
+      }
     }
   }
 
@@ -507,6 +520,15 @@ contract MoolahVault is
 
     assets = _convertToAssetsWithTotals(balanceOf(owner), newTotalSupply, newTotalAssets, Math.Rounding.Floor);
     assets -= _simulateWithdrawMoolah(assets);
+  }
+
+  /// @dev Whether shares are outstanding while nothing is reported to back them. Deposits and mints are refused in
+  /// that state: they would be priced against a zero value, inflating the share supply by orders of magnitude and
+  /// handing the depositor any value that later resurfaces (e.g. interest still vesting in the lock buffer).
+  /// @dev Only reachable after the vault's whole position is lost; a vault holding a permanent seed deposit in a
+  /// healthy market never enters it.
+  function _isWipedOut(uint256 newTotalAssets) internal view returns (bool) {
+    return newTotalAssets == 0 && totalSupply() != 0;
   }
 
   /// @dev Returns the maximum amount of assets that the vault can supply on Moolah.
