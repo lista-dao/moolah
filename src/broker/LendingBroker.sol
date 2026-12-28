@@ -70,6 +70,7 @@ contract LendingBroker is
   error BorrowIsPaused();
   error InvalidRepaidShares();
   error LengthMismatch();
+  error ImmutableMismatch();
 
   // ------- Roles -------
   bytes32 public constant MANAGER = keccak256("MANAGER");
@@ -82,6 +83,7 @@ contract LendingBroker is
   address public immutable WBNB;
   uint256 public constant MAX_FIXED_TERM_APR = 13e26; // 1.3 * RATE_SCALE = 30% MAX APR
   uint256 public constant MIN_FIXED_TERM_APR = 1005 * 1e24; // 0.005 * RATE_SCALE = 0.5% MIN APR
+  uint256 public constant MAX_FIXED_TERM_DURATION = 100 days;
 
   address public LOAN_TOKEN;
   address public COLLATERAL_TOKEN;
@@ -923,6 +925,8 @@ contract LendingBroker is
   function updateFixedTermAndRate(FixedTermAndRate calldata term, bool removeTerm) external onlyRole(BOT) {
     if (term.termId == 0) revert InvalidTermId();
     if (term.duration == 0) revert InvalidDuration();
+    // removal stays possible for terms set before the cap
+    if (!removeTerm && term.duration > MAX_FIXED_TERM_DURATION) revert InvalidDuration();
     if (term.apr < MIN_FIXED_TERM_APR || term.apr > MAX_FIXED_TERM_APR) revert InvalidAPR();
     // update term if it exists
     for (uint256 i = 0; i < fixedTerms.length; i++) {
@@ -1038,5 +1042,9 @@ contract LendingBroker is
   }
 
   /// @dev only callable by the DEFAULT_ADMIN_ROLE (must be a TimeLock contract)
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}
+  function _authorizeUpgrade(address newImplementation) internal view override onlyRole(DEFAULT_ADMIN_ROLE) {
+    // immutables only: storage getters on the new implementation read its own empty storage
+    LendingBroker impl = LendingBroker(payable(newImplementation));
+    if (impl.MOOLAH() != MOOLAH || impl.WBNB() != WBNB) revert ImmutableMismatch();
+  }
 }

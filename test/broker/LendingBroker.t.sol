@@ -1861,6 +1861,45 @@ contract LendingBrokerTest is Test {
     broker.updateFixedTermAndRate(term3, false);
   }
 
+  function test_upgrade_requiresSameImmutables() public {
+    address wrongMoolah = address(new LendingBroker(address(0xdead), address(0)));
+    address wrongWbnb = address(new LendingBroker(address(moolah), address(WBNB)));
+    address same = address(new LendingBroker(address(moolah), address(0)));
+
+    vm.startPrank(ADMIN);
+    vm.expectRevert(LendingBroker.ImmutableMismatch.selector);
+    broker.upgradeToAndCall(wrongMoolah, "");
+    vm.expectRevert(LendingBroker.ImmutableMismatch.selector);
+    broker.upgradeToAndCall(wrongWbnb, "");
+    broker.upgradeToAndCall(same, "");
+    vm.stopPrank();
+  }
+
+  function test_setFixedTerm_durationCap() public {
+    uint256 maxDuration = broker.MAX_FIXED_TERM_DURATION();
+    assertEq(maxDuration, 100 days);
+
+    // at the cap: ok
+    FixedTermAndRate memory atCap = FixedTermAndRate({ termId: 900, duration: maxDuration, apr: 105 * 1e25 });
+    vm.prank(BOT);
+    broker.updateFixedTermAndRate(atCap, false);
+
+    // above the cap: add and update both revert
+    FixedTermAndRate memory newOver = FixedTermAndRate({ termId: 901, duration: maxDuration + 1, apr: 105 * 1e25 });
+    vm.expectRevert(LendingBroker.InvalidDuration.selector);
+    vm.prank(BOT);
+    broker.updateFixedTermAndRate(newOver, false);
+
+    FixedTermAndRate memory updateOver = FixedTermAndRate({ termId: 900, duration: maxDuration + 1, apr: 105 * 1e25 });
+    vm.expectRevert(LendingBroker.InvalidDuration.selector);
+    vm.prank(BOT);
+    broker.updateFixedTermAndRate(updateOver, false);
+
+    // removal ignores the cap
+    vm.prank(BOT);
+    broker.updateFixedTermAndRate(updateOver, true);
+  }
+
   function test_setFixedTerm_minApr_halfPercent() public {
     // apr = 1.005 * RATE_SCALE = 0.5% APR, exactly MIN_FIXED_TERM_APR
     FixedTermAndRate memory term = FixedTermAndRate({ termId: 1, duration: 30 days, apr: 1005 * 1e24 });
