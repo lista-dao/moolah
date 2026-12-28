@@ -1861,6 +1861,20 @@ contract LendingBrokerTest is Test {
     broker.updateFixedTermAndRate(term3, false);
   }
 
+  function test_upgrade_requiresSameImmutables() public {
+    address wrongMoolah = address(new LendingBroker(address(0xdead), address(0)));
+    address wrongWbnb = address(new LendingBroker(address(moolah), address(WBNB)));
+    address same = address(new LendingBroker(address(moolah), address(0)));
+
+    vm.startPrank(ADMIN);
+    vm.expectRevert(LendingBroker.ImmutableMismatch.selector);
+    broker.upgradeToAndCall(wrongMoolah, "");
+    vm.expectRevert(LendingBroker.ImmutableMismatch.selector);
+    broker.upgradeToAndCall(wrongWbnb, "");
+    broker.upgradeToAndCall(same, "");
+    vm.stopPrank();
+  }
+
   function test_setFixedTerm_durationCap() public {
     uint256 maxDuration = broker.MAX_FIXED_TERM_DURATION();
     assertEq(maxDuration, 100 days);

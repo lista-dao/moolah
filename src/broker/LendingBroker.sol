@@ -70,6 +70,7 @@ contract LendingBroker is
   error BorrowIsPaused();
   error InvalidRepaidShares();
   error LengthMismatch();
+  error ImmutableMismatch();
 
   // ------- Roles -------
   bytes32 public constant MANAGER = keccak256("MANAGER");
@@ -1041,5 +1042,9 @@ contract LendingBroker is
   }
 
   /// @dev only callable by the DEFAULT_ADMIN_ROLE (must be a TimeLock contract)
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}
+  function _authorizeUpgrade(address newImplementation) internal view override onlyRole(DEFAULT_ADMIN_ROLE) {
+    // immutables only: storage getters on the new implementation read its own empty storage
+    LendingBroker impl = LendingBroker(payable(newImplementation));
+    if (impl.MOOLAH() != MOOLAH || impl.WBNB() != WBNB) revert ImmutableMismatch();
+  }
 }
