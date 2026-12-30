@@ -562,7 +562,7 @@ contract MarketFactory is UUPSUpgradeable, AccessControlEnumerableUpgradeable, P
   }
 
   /// @dev A new implementation must keep every immutable of this factory.
-  function _authorizeUpgrade(address newImplementation) internal override onlyRole(DEFAULT_ADMIN_ROLE) {
+  function _authorizeUpgrade(address newImplementation) internal virtual override onlyRole(DEFAULT_ADMIN_ROLE) {
     V3MarketLib.requireSameImmutables(newImplementation);
   }
 }
